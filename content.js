@@ -461,7 +461,7 @@ function snapshot() {
 
 function notifyPopup() {
   try {
-    chrome.runtime.sendMessage({ update: snapshot() }).catch(() => { });
+    chrome.runtime.sendMessage({ update: snapshot() }).catch(() => {});
   } catch {
     // Orphaned script: the popup belongs to the new copy now.
   }

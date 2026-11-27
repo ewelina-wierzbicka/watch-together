@@ -1,0 +1,23 @@
+name: Keep Supabase alive
+# Supabase Free pauses a project after ~7 days without database queries. Realtime
+# broadcast never touches the database, so a room-only project pauses even while in use.
+# GitHub disables schedules after 60 days without repo activity: re-enable it if emailed.
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+jobs:
+  ping:
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run one query
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          curl --fail-with-body --silent --show-error -X POST \
+            "$SUPABASE_URL/rest/v1/rpc/keep_alive" \
+            -H "apikey: $SUPABASE_ANON_KEY" \
+            -H 'Content-Type: application/json' \
+            -d '{}'

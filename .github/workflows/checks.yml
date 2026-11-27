@@ -1,0 +1,24 @@
+name: Checks
+# No Supabase, secrets or installs: the runner already has Node and Chrome.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+jobs:
+  checks:
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Syntax
+        run: for f in *.js; do node --check "$f"; done
+      - name: Formatting
+        run: npx --yes prettier@3.10.1 --check .
+      - name: Presence test
+        run: |
+          title=$(google-chrome --headless --no-sandbox --disable-gpu \
+            --allow-file-access-from-files --virtual-time-budget=500 \
+            --dump-dom "file://$PWD/test/presence-check.html" | grep -o '<title>[^<]*')
+          echo "$title"
+          [ "$title" = "<title>PASS" ]
