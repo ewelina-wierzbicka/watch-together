@@ -1,0 +1,94 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>MidnightFrame: Watch Together</title>
+<style>
+  :root {
+    --bg: #0d0d10;
+    --bg3: #21212a;
+    --text: #ece9e3;
+    --muted: rgba(236, 233, 227, 0.75);
+    --accent: oklch(80% 0.25 285);
+  }
+  body {
+    width: 260px;
+    margin: 0;
+    padding: 16px;
+    background: linear-gradient(160deg, #1a3a5ced 0%, #1a3a5c66 45%, var(--bg) 100%);
+    color: var(--text);
+    font: 14px/1.625 system-ui, sans-serif;
+  }
+  img {
+    display: block;
+    width: 200px;
+    margin-bottom: 16px;
+  }
+  label {
+    display: block;
+    color: var(--muted);
+    font-family: ui-monospace, Menlo, monospace;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+  }
+  input {
+    box-sizing: border-box;
+    width: 100%;
+    margin: 4px 0 12px;
+    padding: 8px 10px;
+    background: var(--bg3);
+    color: var(--text);
+    font: inherit;
+    border: 1px solid rgb(255 255 255 / 0.1);
+    border-radius: 6px;
+  }
+  input:focus-visible,
+  button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .row {
+    display: flex;
+    gap: 8px;
+  }
+  button {
+    flex: 1;
+    padding: 8px;
+    font: inherit;
+    font-family: ui-monospace, Menlo, monospace;
+    letter-spacing: 0.05em;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  button {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid rgb(255 255 255 / 0.15);
+  }
+  button.primary {
+    background: var(--accent);
+    color: var(--bg);
+    border: 0;
+    font-weight: 600;
+  }
+  #create {
+    width: 100%;
+  }
+  #status {
+    margin: 12px 0 0;
+    color: var(--muted);
+  }
+</style>
+<body>
+  <img src="logo.webp" alt="MidnightFrame" />
+  <label for="name">Your name</label>
+  <input id="name" maxlength="30" />
+  <button id="create" class="primary">Create room</button>
+  <label for="room" style="margin-top: 12px">Room code</label>
+  <input id="room" placeholder="xxxxxxxx-xxxx" autocomplete="off" spellcheck="false" />
+  <div class="row">
+    <button id="join" class="primary">Join</button>
+    <button id="copy">Copy</button>
+    <button id="leave">Leave</button>
+  </div>
+  <p id="status" role="status"></p>
+  <script src="popup.js"></script>
+</body>

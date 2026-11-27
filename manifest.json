@@ -1,0 +1,49 @@
+{
+  "manifest_version": 3,
+  "name": "MidnightFrame: Watch Together",
+  "version": "0.1.0",
+  "description": "Sync play, pause and seek across friends on streaming sites.",
+  "permissions": ["storage"],
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    }
+  },
+  "web_accessible_resources": [
+    {
+      "resources": ["icons/icon-32.png"],
+      "matches": [
+        "https://www.netflix.com/*",
+        "https://www.disneyplus.com/*",
+        "https://www.primevideo.com/*",
+        "https://play.max.com/*",
+        "https://www.youtube.com/*"
+      ]
+    }
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.netflix.com/*",
+        "https://www.disneyplus.com/*",
+        "https://www.primevideo.com/*",
+        "https://play.max.com/*",
+        "https://www.youtube.com/*"
+      ],
+      "js": ["config.js", "content.js"]
+    },
+    {
+      "matches": ["https://www.netflix.com/*"],
+      "js": ["netflix-seek.js"],
+      "world": "MAIN"
+    }
+  ]
+}
