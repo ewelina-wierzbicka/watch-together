@@ -19,7 +19,12 @@
   },
   "web_accessible_resources": [
     {
-      "resources": ["icons/icon-32.png"],
+      "resources": [
+        "chat.css",
+        "fonts/dm-sans.woff2",
+        "fonts/dm-mono-400.woff2",
+        "fonts/dm-mono-500.woff2"
+      ],
       "matches": [
         "https://www.netflix.com/*",
         "https://www.disneyplus.com/*",

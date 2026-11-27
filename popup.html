@@ -1,94 +1,245 @@
 <!doctype html>
-<meta charset="utf-8" />
-<title>MidnightFrame: Watch Together</title>
-<style>
-  :root {
-    --bg: #0d0d10;
-    --bg3: #21212a;
-    --text: #ece9e3;
-    --muted: rgba(236, 233, 227, 0.75);
-    --accent: oklch(80% 0.25 285);
-  }
-  body {
-    width: 260px;
-    margin: 0;
-    padding: 16px;
-    background: linear-gradient(160deg, #1a3a5ced 0%, #1a3a5c66 45%, var(--bg) 100%);
-    color: var(--text);
-    font: 14px/1.625 system-ui, sans-serif;
-  }
-  img {
-    display: block;
-    width: 200px;
-    margin-bottom: 16px;
-  }
-  label {
-    display: block;
-    color: var(--muted);
-    font-family: ui-monospace, Menlo, monospace;
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
-  }
-  input {
-    box-sizing: border-box;
-    width: 100%;
-    margin: 4px 0 12px;
-    padding: 8px 10px;
-    background: var(--bg3);
-    color: var(--text);
-    font: inherit;
-    border: 1px solid rgb(255 255 255 / 0.1);
-    border-radius: 6px;
-  }
-  input:focus-visible,
-  button:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  .row {
-    display: flex;
-    gap: 8px;
-  }
-  button {
-    flex: 1;
-    padding: 8px;
-    font: inherit;
-    font-family: ui-monospace, Menlo, monospace;
-    letter-spacing: 0.05em;
-    border-radius: 6px;
-    cursor: pointer;
-  }
-  button {
-    background: transparent;
-    color: var(--text);
-    border: 1px solid rgb(255 255 255 / 0.15);
-  }
-  button.primary {
-    background: var(--accent);
-    color: var(--bg);
-    border: 0;
-    font-weight: 600;
-  }
-  #create {
-    width: 100%;
-  }
-  #status {
-    margin: 12px 0 0;
-    color: var(--muted);
-  }
-</style>
-<body>
-  <img src="logo.webp" alt="MidnightFrame" />
-  <label for="name">Your name</label>
-  <input id="name" maxlength="30" />
-  <button id="create" class="primary">Create room</button>
-  <label for="room" style="margin-top: 12px">Room code</label>
-  <input id="room" placeholder="xxxxxxxx-xxxx" autocomplete="off" spellcheck="false" />
-  <div class="row">
-    <button id="join" class="primary">Join</button>
-    <button id="copy">Copy</button>
-    <button id="leave">Leave</button>
-  </div>
-  <p id="status" role="status"></p>
-  <script src="popup.js"></script>
-</body>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>MidnightFrame: Watch Together</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="glow" aria-hidden="true"></div>
+
+    <header class="top">
+      <div class="brand">
+        <img src="logo.webp" alt="MidnightFrame" width="163" height="22" />
+      </div>
+      <div id="pill" class="pill mono" role="status">
+        <span class="dot"></span><span id="pill-text"></span>
+      </div>
+    </header>
+
+    <!-- 1 · No supported player tab -->
+    <main id="screen-none" class="screen" hidden>
+      <h1 class="serif">Watch together,<br /><em>in sync.</em></h1>
+      <div class="card card-accent">
+        <div class="row-start">
+          <div class="chip">
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="#b39cff"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="3" y="4" width="18" height="14" rx="2" />
+              <path d="M8 21h8M12 18v3" />
+            </svg>
+          </div>
+          <p class="card-title">
+            Open Netflix, Disney+, Prime Video, Max or YouTube first
+          </p>
+        </div>
+        <p class="muted small">
+          Start a video in one of these tabs, then reopen this popup to create
+          or join a room. Already on one? Reload that tab.
+        </p>
+      </div>
+
+      <div class="disabled-preview">
+        <label for="name-off" class="label mono">Your name</label>
+        <input id="name-off" type="text" placeholder="e.g. Maja" disabled />
+        <button type="button" class="btn btn-secondary btn-wide" disabled>
+          CREATE ROOM
+        </button>
+        <div class="join-row join-row-off">
+          <label for="code-off" class="sr-only">Room code</label>
+          <input
+            id="code-off"
+            type="text"
+            placeholder="K7Q4-M2XP"
+            disabled
+            class="mono code-input"
+          />
+          <button type="button" class="btn btn-secondary join-btn" disabled>
+            JOIN
+          </button>
+        </div>
+      </div>
+
+      <p class="foot">Rooms need a supported player tab to sync.</p>
+    </main>
+
+    <!-- 2 · Ready: create or join -->
+    <main id="screen-ready" class="screen" hidden>
+      <h1 class="serif">Watch together,<br /><em>in sync.</em></h1>
+      <p class="lede">Create a room, or join one with a code.</p>
+
+      <div class="card status-card">
+        <div class="chip">
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="#b39cff"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M20 11a8 8 0 0 0-14.3-4.5L4 8" />
+            <path d="M4 4v4h4" />
+            <path d="M4 13a8 8 0 0 0 14.3 4.5L20 16" />
+            <path d="M20 20v-4h-4" />
+          </svg>
+        </div>
+        <span id="detected"></span>
+      </div>
+
+      <label for="name" class="label mono">Your name</label>
+      <input
+        id="name"
+        type="text"
+        placeholder="e.g. Maja"
+        maxlength="30"
+        autocomplete="off"
+      />
+
+      <button id="create" type="button" class="btn btn-primary">
+        <svg
+          width="14"
+          height="14"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="#0a0b12"
+          stroke-width="2.4"
+          stroke-linecap="round"
+          aria-hidden="true"
+        >
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+        <span>CREATE ROOM</span>
+      </button>
+
+      <div class="divider mono">
+        <span></span>or join with a code<span></span>
+      </div>
+
+      <div class="join-row">
+        <label for="code" class="sr-only">Room code</label>
+        <input
+          id="code"
+          type="text"
+          placeholder="K7Q4-M2XP"
+          maxlength="9"
+          autocomplete="off"
+          spellcheck="false"
+          class="mono code-input"
+        />
+        <button id="join" type="button" class="btn btn-secondary join-btn">
+          JOIN
+        </button>
+      </div>
+      <p id="error" class="error" role="alert"></p>
+
+      <p class="foot">
+        Works on Netflix, Disney+, Prime Video, Max and YouTube.
+      </p>
+    </main>
+
+    <!-- 3 · In the room -->
+    <main id="screen-room" class="screen" hidden>
+      <h1 class="serif">You're in <em>the room</em></h1>
+      <p class="lede">Play, pause and seek stay in sync for everyone.</p>
+
+      <div class="card status-card">
+        <div class="chip">
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="#b39cff"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M20 11a8 8 0 0 0-14.3-4.5L4 8" />
+            <path d="M4 4v4h4" />
+            <path d="M4 13a8 8 0 0 0 14.3 4.5L20 16" />
+            <path d="M20 20v-4h-4" />
+          </svg>
+        </div>
+        <span id="sync-status"></span>
+      </div>
+
+      <div class="code-card">
+        <div class="label mono label-tight">Room code</div>
+        <div class="code-row">
+          <span id="room-code" class="mono room-code"></span>
+          <button id="copy" type="button" class="btn btn-secondary copy-btn">
+            <svg
+              id="copy-icon"
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="9" y="9" width="11" height="11" rx="2" />
+              <path d="M5 15V6a2 2 0 0 1 2-2h9" />
+            </svg>
+            <svg
+              id="copied-icon"
+              hidden
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M5 12.5l4.5 4.5L19 7.5" />
+            </svg>
+            <span id="copy-text">COPY</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="watching-label" class="label mono"></div>
+      <ul id="people" class="people"></ul>
+
+      <button id="leave" type="button" class="btn btn-leave">
+        <svg
+          width="14"
+          height="14"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="#f2a7a0"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path
+            d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4M16 8l4 4-4 4M20 12H9"
+          />
+        </svg>
+        <span>LEAVE ROOM</span>
+      </button>
+    </main>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

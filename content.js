@@ -4,7 +4,10 @@ const RETRY_MIN = 2000;
 const RETRY_MAX = 60000;
 
 const isNetflix = location.hostname.endsWith('netflix.com');
-let ws, room, heartbeat, ref = 0;
+let ws,
+  room,
+  heartbeat,
+  ref = 0;
 let ignoreUntil = 0;
 let myName = 'Guest';
 const myId = crypto.randomUUID();
@@ -15,6 +18,8 @@ let retry = RETRY_MIN;
 let retryTimer;
 let lastChat = 0;
 let seekTimer;
+let view = 'open'; // open | min | closed
+let unread = 0;
 
 const video = () => document.querySelector('video');
 
@@ -25,7 +30,11 @@ function push(sock, topic, event, payload) {
 }
 
 const broadcast = (event, payload) =>
-  push(ws, `realtime:${room}`, 'broadcast', { type: 'broadcast', event, payload });
+  push(ws, `realtime:${room}`, 'broadcast', {
+    type: 'broadcast',
+    event,
+    payload,
+  });
 
 const track = () =>
   push(ws, `realtime:${room}`, 'presence', {
@@ -46,15 +55,17 @@ function connect(newRoom) {
   disconnect();
   room = newRoom;
   retry = RETRY_MIN;
-  log.replaceChildren();
-  chat.style.display = room ? 'block' : 'none';
+  ui.log.replaceChildren();
+  unread = 0;
+  view = 'open';
   if (room) open();
+  render();
 }
 
 function setState(next) {
   state = next;
   if (state !== 'online') online = {};
-  renderOnline();
+  render();
 }
 
 function open() {
@@ -65,10 +76,16 @@ function open() {
   ws = sock;
   sock.onopen = () => {
     push(sock, `realtime:${room}`, 'phx_join', {
-      config: { broadcast: { self: false }, presence: { enabled: true, key: myId } },
+      config: {
+        broadcast: { self: false },
+        presence: { enabled: true, key: myId },
+      },
     });
     joinRef = String(ref);
-    heartbeat = setInterval(() => push(sock, 'phoenix', 'heartbeat', {}), 25000);
+    heartbeat = setInterval(
+      () => push(sock, 'phoenix', 'heartbeat', {}),
+      25000,
+    );
   };
   sock.onmessage = (e) => {
     try {
@@ -87,8 +104,46 @@ function open() {
   };
 }
 
+const cleanName = (name) => String(name || 'Guest').slice(0, 30);
+
+// online: tab key -> { name, refs }. One person can hold several connections for a moment
+// (a reconnect overlaps the old one), so they only leave when their last connection does.
+function addConnections(entries) {
+  const arrived = [];
+  for (const [key, { metas }] of Object.entries(entries)) {
+    const person = online[key] ?? { name: 'Guest', refs: new Set() };
+    const isNew = !online[key];
+    for (const meta of metas ?? []) {
+      person.refs.add(meta.phx_ref);
+      person.name = cleanName(meta.name);
+    }
+    online[key] = person;
+    if (isNew && key !== myId) arrived.push(person.name);
+  }
+  return arrived;
+}
+
+function removeConnections(entries) {
+  const departed = [];
+  for (const [key, { metas }] of Object.entries(entries)) {
+    const person = online[key];
+    if (!person) continue;
+    for (const meta of metas ?? []) person.refs.delete(meta.phx_ref);
+    if (person.refs.size === 0) {
+      if (key !== myId) departed.push(person.name);
+      delete online[key];
+    }
+  }
+  return departed;
+}
+
 function handle(msg) {
-  if (msg.event === 'phx_reply' && msg.ref === joinRef && msg.payload.status !== 'ok') ws?.close();
+  if (
+    msg.event === 'phx_reply' &&
+    msg.ref === joinRef &&
+    msg.payload.status !== 'ok'
+  )
+    ws?.close();
   if (msg.event === 'presence_state') {
     const others = Object.keys(msg.payload).filter((key) => key !== myId);
     if (others.length >= MAX_ROOM) {
@@ -97,18 +152,28 @@ function handle(msg) {
       return;
     }
     retry = RETRY_MIN;
+    online = {};
+    addConnections(msg.payload);
     setState('online');
-    addPresence(msg.payload);
     track();
   }
   if (msg.event === 'presence_diff') {
-    for (const key of Object.keys(msg.payload.leaves ?? {})) delete online[key];
-    addPresence(msg.payload.joins ?? {});
+    // Joins before leaves, as Phoenix does: an update's new connection lands before its old one goes.
+    const arrived = addConnections(msg.payload.joins ?? {});
+    const departed = removeConnections(msg.payload.leaves ?? {});
+    for (const name of arrived) addNotice(`${name} joined the room`);
+    for (const name of departed) addNotice(`${name} left the room`);
+    render();
   }
   if (msg.event !== 'broadcast') return;
   const { event, payload } = msg.payload;
   if (event === 'sync') apply(payload);
-  if (event === 'chat') addLine(String(payload.name).slice(0, 30), String(payload.text).slice(0, 500));
+  if (event === 'chat')
+    addMessage(
+      cleanName(payload.name),
+      String(payload.text).slice(0, 500),
+      false,
+    );
 }
 
 function seek(time) {
@@ -133,7 +198,8 @@ for (const action of ['play', 'pause', 'seeked']) {
     action,
     (e) => {
       if (e.target.tagName !== 'VIDEO' || Date.now() < ignoreUntil) return;
-      const send = () => broadcast('sync', { action, time: e.target.currentTime });
+      const send = () =>
+        broadcast('sync', { action, time: e.target.currentTime });
       // Scrubbing fires seeked many times a second; only the final position is sent.
       clearTimeout(seekTimer);
       if (action === 'seeked') seekTimer = setTimeout(send, 300);
@@ -143,122 +209,225 @@ for (const action of ['play', 'pause', 'seeked']) {
   );
 }
 
-function addPresence(entries) {
-  for (const [key, { metas }] of Object.entries(entries)) {
-    online[key] = String(metas[0]?.name || 'Guest').slice(0, 30);
-  }
-  renderOnline();
-}
+// ---------- Chat window ----------
+
+// Fonts must be declared on the page: @font-face inside a shadow root is ignored.
+const fontFace = document.createElement('style');
+fontFace.textContent = [
+  ['MFWT Sans', 'fonts/dm-sans.woff2', '100 1000'],
+  ['MFWT Mono', 'fonts/dm-mono-400.woff2', '400'],
+  ['MFWT Mono', 'fonts/dm-mono-500.woff2', '500'],
+]
+  .map(
+    ([family, file, weight]) =>
+      `@font-face{font-family:'${family}';font-weight:${weight};src:url(${chrome.runtime.getURL(file)}) format('woff2')}`,
+  )
+  .join('');
+document.documentElement.append(fontFace);
+
+const ICONS = {
+  mark: '<svg width="22" height="22" viewBox="0 0 26 26" fill="none" aria-hidden="true"><defs><mask id="mfwt"><rect width="26" height="26" fill="#000"/><circle cx="13" cy="13" r="6.4" fill="#fff"/><circle cx="16.9" cy="10.2" r="5.6" fill="#000"/></mask></defs><rect x="1.4" y="1.4" width="23.2" height="23.2" rx="6.4" stroke="#b39cff" stroke-width="1.3"/><g fill="#b39cff" opacity="0.5"><rect x="3.9" y="7.2" width="1.6" height="2.4" rx="0.7"/><rect x="3.9" y="11.8" width="1.6" height="2.4" rx="0.7"/><rect x="3.9" y="16.4" width="1.6" height="2.4" rx="0.7"/><rect x="20.5" y="7.2" width="1.6" height="2.4" rx="0.7"/><rect x="20.5" y="11.8" width="1.6" height="2.4" rx="0.7"/><rect x="20.5" y="16.4" width="1.6" height="2.4" rx="0.7"/></g><rect width="26" height="26" fill="#b39cff" mask="url(#mfwt)"/></svg>',
+  min: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 18h14"/></svg>',
+  expand:
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>',
+  close:
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  send: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',
+  bubble:
+    '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>',
+};
+
+const host = document.createElement('div');
+const shadow = host.attachShadow({ mode: 'closed' });
+shadow.innerHTML = `
+<link rel="stylesheet" href="${chrome.runtime.getURL('chat.css')}" />
+<div class="wrap" hidden>
+  <section class="window" aria-labelledby="mfwt-title">
+    <div class="head">
+      ${ICONS.mark}
+      <div class="titles">
+        <h2 class="title" id="mfwt-title">Room chat</h2>
+        <span class="sub mono" data-sub></span>
+      </div>
+      <span class="new mono" data-new hidden></span>
+      <button type="button" class="ib" data-min aria-label="Minimize chat" aria-expanded="true">${ICONS.min}</button>
+      <button type="button" class="ib" data-close aria-label="Close chat">${ICONS.close}</button>
+    </div>
+    <div data-body>
+      <div class="log" data-log role="log" aria-live="polite" aria-label="Messages" tabindex="0"></div>
+      <form class="compose" data-form>
+        <input type="text" data-input aria-label="Message the room" placeholder="Message the room" maxlength="500" autocomplete="off" />
+        <button type="submit" class="send" data-send aria-label="Send message">${ICONS.send}</button>
+      </form>
+    </div>
+  </section>
+  <button type="button" class="fab" data-fab aria-label="Open room chat" hidden>${ICONS.bubble}<span class="dot" data-dot hidden></span></button>
+  <div class="sr" data-status role="status"></div>
+</div>`;
+
+const q = (sel) => shadow.querySelector(sel);
+const ui = {
+  wrap: q('.wrap'),
+  window: q('.window'),
+  sub: q('[data-sub]'),
+  newPill: q('[data-new]'),
+  min: q('[data-min]'),
+  close: q('[data-close]'),
+  body: q('[data-body]'),
+  log: q('[data-log]'),
+  form: q('[data-form]'),
+  input: q('[data-input]'),
+  send: q('[data-send]'),
+  fab: q('[data-fab]'),
+  dot: q('[data-dot]'),
+  status: q('[data-status]'),
+};
 
 const STATUS = {
   connecting: 'Connecting…',
   offline: 'Offline · retrying',
   full: `Room full · ${MAX_ROOM} max`,
 };
+let lastStatus = '';
 
-function renderOnline() {
-  const names = Object.values(online);
-  title.textContent = STATUS[state] ?? `Chat · ${names.length} online`;
-  people.textContent = names.join(', ');
-  input.disabled = state !== 'online';
+function render() {
+  ui.wrap.hidden = !room;
+  const count = Object.keys(online).length;
+  const status = STATUS[state];
+  ui.sub.textContent = status ?? `${room} · ${count} in room`;
+
+  // Announce connection changes once, not on every render.
+  if ((status ?? 'Connected') !== lastStatus) {
+    lastStatus = status ?? 'Connected';
+    ui.status.textContent = room ? `Room chat: ${lastStatus}` : '';
+  }
+
+  const online_ = state === 'online';
+  ui.input.disabled = !online_;
+  ui.send.disabled = !online_;
+  ui.input.placeholder = online_
+    ? 'Message the room'
+    : (status ?? 'Message the room');
+
+  ui.window.hidden = view === 'closed';
+  ui.fab.hidden = !(view === 'closed' && unread);
+  ui.body.hidden = view !== 'open';
+  ui.newPill.hidden = !(view === 'min' && unread);
+  ui.newPill.textContent = `${unread} new`;
+  ui.dot.hidden = false;
+  ui.fab.setAttribute(
+    'aria-label',
+    unread ? `Open room chat, ${unread} new` : 'Open room chat',
+  );
+
+  const minimized = view === 'min';
+  ui.min.innerHTML = minimized ? ICONS.expand : ICONS.min;
+  ui.min.setAttribute(
+    'aria-label',
+    minimized ? 'Expand chat' : 'Minimize chat',
+  );
+  ui.min.setAttribute('aria-expanded', String(!minimized));
 }
 
-const chat = document.createElement('div');
-chat.style.cssText =
-  'position:fixed;right:16px;bottom:96px;width:280px;z-index:2147483647;display:none;' +
-  'font:14px/1.625 system-ui,sans-serif;color:#ece9e3;background:rgba(24,24,31,.92);' +
-  'border:1px solid rgba(255,255,255,.07);border-radius:10px;padding:10px 12px;' +
-  'box-shadow:0 8px 32px rgba(0,0,0,.5)';
+function setView(next, focusTarget) {
+  view = next;
+  if (view === 'open') unread = 0;
+  render();
+  if (view === 'open') ui.log.scrollTop = ui.log.scrollHeight;
+  focusTarget?.focus();
+}
 
-const MONO = 'font-family:ui-monospace,Menlo,monospace;text-transform:uppercase;';
-const ACCENT = 'oklch(80% 0.25 285)';
+ui.min.addEventListener('click', () =>
+  setView(view === 'min' ? 'open' : 'min', ui.min),
+);
+ui.close.addEventListener('click', () => setView('closed'));
+ui.fab.addEventListener('click', () => setView('open', ui.input));
 
-const header = document.createElement('div');
-header.style.cssText = 'display:flex;align-items:center;gap:8px';
-const logo = document.createElement('img');
-logo.src = chrome.runtime.getURL('icons/icon-32.png');
-logo.alt = '';
-logo.style.cssText = 'width:20px;height:20px';
-const title = document.createElement('span');
-title.style.cssText = `${MONO}letter-spacing:.18em;color:${ACCENT};flex:1`;
-const toggle = document.createElement('button');
-toggle.textContent = '–';
-toggle.setAttribute('aria-label', 'Collapse chat');
-toggle.setAttribute('aria-expanded', 'true');
-toggle.style.cssText =
-  'font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0 6px';
-header.append(logo, title, toggle);
+const time = () =>
+  new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-const people = document.createElement('div');
-people.style.cssText = 'color:rgba(236,233,227,.75);margin:6px 0 8px';
+function appendToLog(el) {
+  const atBottom =
+    ui.log.scrollHeight - ui.log.scrollTop - ui.log.clientHeight < 40;
+  ui.log.append(el);
+  while (ui.log.childElementCount > 200) ui.log.firstElementChild.remove();
+  if (atBottom) ui.log.scrollTop = ui.log.scrollHeight;
+}
 
-const body = document.createElement('div');
-toggle.onclick = () => {
-  const open = body.hidden;
-  body.hidden = !open;
-  toggle.textContent = open ? '–' : '+';
-  toggle.setAttribute('aria-label', open ? 'Collapse chat' : 'Expand chat');
-  toggle.setAttribute('aria-expanded', String(open));
-};
+function addNotice(text) {
+  const el = document.createElement('div');
+  el.className = 'notice mono';
+  el.textContent = text;
+  appendToLog(el);
+}
 
-const log = document.createElement('div');
-log.style.cssText = 'max-height:220px;overflow-y:auto;margin-bottom:6px;word-wrap:break-word';
-const input = document.createElement('input');
-input.placeholder = 'Say something…';
-input.maxLength = 500;
-input.setAttribute('aria-label', 'Chat message');
-input.style.cssText =
-  'width:100%;box-sizing:border-box;padding:8px 10px;font:inherit;color:#ece9e3;' +
-  `background:#21212a;border:1px solid rgba(255,255,255,.1);border-radius:6px;outline-color:${ACCENT}`;
-body.append(people, log, input);
-chat.append(header, body);
-
-function addLine(name, text) {
-  const line = document.createElement('div');
-  const who = document.createElement('b');
-  who.style.color = ACCENT;
-  who.textContent = `${name}: `;
-  line.append(who, text);
-  log.append(line);
-  while (log.childElementCount > 200) log.firstChild.remove();
-  log.scrollTop = log.scrollHeight;
+function addMessage(name, text, mine) {
+  const el = document.createElement('div');
+  el.className = mine ? 'msg me' : 'msg';
+  const meta = document.createElement('div');
+  meta.className = 'meta';
+  meta.textContent = `${mine ? 'You' : name} · ${time()}`;
+  const body = document.createElement('div');
+  body.className = 'text';
+  body.textContent = text;
+  el.append(meta, body);
+  appendToLog(el);
+  if (!mine && view !== 'open') {
+    unread++;
+    render();
+  }
 }
 
 // Keep typing from reaching the player's shortcuts (space = pause, f = fullscreen).
 for (const type of ['keydown', 'keyup', 'keypress']) {
-  input.addEventListener(type, (e) => e.stopPropagation());
+  ui.input.addEventListener(type, (e) => e.stopPropagation());
 }
-input.addEventListener('keydown', (e) => {
-  const text = input.value.trim();
-  if (e.key !== 'Enter' || e.isComposing || !text) return;
+ui.form.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = ui.input.value.trim();
+  if (!text || state !== 'online') return;
   // One message per second per person; a blocked message stays in the box to resend.
   if (Date.now() - lastChat < 1000) return;
   lastChat = Date.now();
   broadcast('chat', { name: myName, text });
-  addLine(myName, text);
-  input.value = '';
+  addMessage(myName, text, true);
+  ui.input.value = '';
 });
 
 // In fullscreen only the fullscreen element renders, so the chat moves inside it.
 const mount = () => {
   const fs = document.fullscreenElement;
-  (fs && fs.tagName !== 'VIDEO' ? fs : document.body).append(chat);
+  (fs && fs.tagName !== 'VIDEO' ? fs : document.body).append(host);
 };
 document.addEventListener('fullscreenchange', mount);
 mount();
 
+// ---------- Popup messages ----------
+
 // The room lives in this tab only, so other open streaming tabs are never synced or controlled.
-const ROOM_CODE = /^[0-9a-f]{8}-[0-9a-f]{4}$/;
+const ROOM_CODE = /^[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4}$/;
 
+const SITES = {
+  'netflix.com': 'Netflix',
+  'disneyplus.com': 'Disney+',
+  'primevideo.com': 'Prime Video',
+  'max.com': 'Max',
+  'youtube.com': 'YouTube',
+};
+const site =
+  Object.entries(SITES).find(([h]) => location.hostname.endsWith(h))?.[1] ??
+  'Player';
+
+// The name travels with the join message, so each tab keeps its own: two rooms, two names.
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
-  if (msg.join && ROOM_CODE.test(msg.join)) connect(msg.join);
+  if (msg.join && ROOM_CODE.test(msg.join) && msg.join !== 'K7Q4-M2XP') {
+    myName = cleanName(msg.name);
+    connect(msg.join);
+  }
   if (msg.leave) connect(null);
-  reply({ room, state });
-});
-
-chrome.storage.local.get('name', (s) => (myName = s.name || 'Guest'));
-chrome.storage.onChanged.addListener((changes) => {
-  if (!changes.name) return;
-  myName = changes.name.newValue || 'Guest';
-  track();
+  const people = Object.entries(online).map(([key, p]) => ({
+    name: p.name,
+    you: key === myId,
+  }));
+  reply({ room, state, site, people });
 });

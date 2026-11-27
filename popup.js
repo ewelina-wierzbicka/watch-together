@@ -1,50 +1,156 @@
-const ROOM_CODE = /^[0-9a-f]{8}-[0-9a-f]{4}$/;
-const nameInput = document.getElementById('name');
-const roomInput = document.getElementById('room');
-const status = document.getElementById('status');
+// No 0/O, 1/I/L: codes get read aloud and retyped. 31^8 ≈ 8.5e11 codes, unguessable for friends' rooms.
+const ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+const ROOM_CODE = /^[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4}$/;
+// Shown as a placeholder, so it must never be a real room: everyone trying it would meet there.
+const EXAMPLE_CODE = 'K7Q4-M2XP';
 
-// 48 random bits: unguessable, still short enough to paste into a chat.
-const newCode = () => crypto.randomUUID().slice(0, 13);
+const $ = (id) => document.getElementById(id);
+const nameInput = $('name');
+const codeInput = $('code');
+let tabId;
+let current = {};
 
-async function toTab(msg) {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+function newCode() {
+  const n = crypto.getRandomValues(new Uint32Array(8));
+  const s = Array.from(n, (v) => ALPHABET[v % ALPHABET.length]).join('');
+  const code = `${s.slice(0, 4)}-${s.slice(4)}`;
+  return code === EXAMPLE_CODE ? newCode() : code;
+}
+
+function normalize(raw) {
+  const s = raw.toUpperCase().replace(/[^0-9A-Z]/g, '');
+  return s.length > 4 ? `${s.slice(0, 4)}-${s.slice(4, 8)}` : s;
+}
+
+function setPill(tone, text) {
+  $('pill').dataset.tone = tone;
+  $('pill-text').textContent = text;
+}
+
+function show(screen) {
+  document.body.dataset.screen = screen;
+  for (const s of ['none', 'ready', 'room'])
+    $(`screen-${s}`).hidden = s !== screen;
+}
+
+const SYNC_TEXT = {
+  connecting: 'Connecting to the room…',
+  offline: 'Offline. Retrying…',
+};
+
+function render(res) {
+  current = res;
+  if (!res.room || res.state === 'full') {
+    show('ready');
+    setPill('ready', 'Ready');
+    $('detected').textContent = `${res.site} tab detected. Ready to sync.`;
+    if (res.state === 'full')
+      $('error').textContent = 'That room is full: 20 people max.';
+    return;
+  }
+  show('room');
+  setPill(
+    res.state === 'online' ? 'live' : 'idle',
+    res.state === 'online' ? 'Live' : res.state,
+  );
+  $('sync-status').textContent =
+    SYNC_TEXT[res.state] ?? `Synced with ${res.site}`;
+  $('room-code').textContent = res.room;
+  $('watching-label').textContent =
+    `Watching now · ${(res.people ?? []).length}`;
+  $('people').replaceChildren(...(res.people ?? []).map(person));
+}
+
+function person({ name, you }) {
+  const li = document.createElement('li');
+  li.className = you ? 'person person-you' : 'person';
+  const avatar = document.createElement('div');
+  avatar.className = 'avatar';
+  avatar.setAttribute('aria-hidden', 'true');
+  avatar.textContent = (name.trim()[0] ?? '?').toUpperCase();
+  const label = document.createElement('span');
+  label.className = 'person-name';
+  label.textContent = name;
+  const tag = document.createElement('span');
+  tag.className = 'person-tag';
+  tag.textContent = you ? 'You' : 'Connected';
+  li.append(avatar, label, tag);
+  return li;
+}
+
+async function send(msg) {
   try {
-    const { room, state } = await chrome.tabs.sendMessage(tab.id, msg);
-    if (room) roomInput.value = room;
-    status.textContent = !room
-      ? 'Not in a room'
-      : state === 'full'
-        ? 'That room is full: 20 people max.'
-        : 'In this room. Share the code.';
+    render(await chrome.tabs.sendMessage(tabId, msg));
   } catch {
-    status.textContent = 'Open Netflix, Disney+, Prime Video, Max or YouTube first.';
+    show('none');
+    setPill('idle', 'No player');
   }
 }
 
-chrome.storage.local.get('name', ({ name }) => (nameInput.value = name ?? ''));
-nameInput.onchange = () => chrome.storage.local.set({ name: nameInput.value.trim() });
-toTab({});
+async function init() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  tabId = tab?.id;
+  const { name } = await chrome.storage.local.get('name');
+  nameInput.value = name ?? '';
+  await send({});
+  // The popup is a snapshot; refresh so joins, leaves and reconnects show while it is open.
+  setInterval(() => current.room && send({}), 2000);
+}
 
-document.getElementById('create').onclick = () => {
-  roomInput.value = newCode();
-  toTab({ join: roomInput.value });
-};
+function saveName() {
+  return chrome.storage.local.set({ name: nameInput.value.trim() });
+}
 
-document.getElementById('join').onclick = () => {
-  const code = roomInput.value.trim().toLowerCase();
+nameInput.addEventListener('change', saveName);
+
+codeInput.addEventListener('input', () => {
+  codeInput.value = normalize(codeInput.value);
+  $('error').textContent = '';
+});
+
+$('create').addEventListener('click', async () => {
+  await saveName();
+  send({ join: newCode(), name: nameInput.value.trim() });
+});
+
+async function join() {
+  const code = normalize(codeInput.value);
   if (!ROOM_CODE.test(code)) {
-    status.textContent = 'That is not a valid room code.';
+    $('error').textContent =
+      `Enter the 8-character code, like ${EXAMPLE_CODE}.`;
+    codeInput.focus();
     return;
   }
-  toTab({ join: code });
-};
+  if (code === EXAMPLE_CODE) {
+    $('error').textContent =
+      "That's just an example. Ask your friend for their code.";
+    codeInput.focus();
+    return;
+  }
+  await saveName();
+  send({ join: code, name: nameInput.value.trim() });
+}
+$('join').addEventListener('click', join);
+codeInput.addEventListener('keydown', (e) => e.key === 'Enter' && join());
 
-document.getElementById('copy').onclick = async () => {
-  await navigator.clipboard.writeText(roomInput.value);
-  status.textContent = 'Code copied.';
-};
+$('copy').addEventListener('click', async () => {
+  await navigator.clipboard.writeText(current.room);
+  const btn = $('copy');
+  btn.dataset.copied = '';
+  $('copy-icon').toggleAttribute('hidden', true);
+  $('copied-icon').toggleAttribute('hidden', false);
+  $('copy-text').textContent = 'COPIED';
+  setTimeout(() => {
+    delete btn.dataset.copied;
+    $('copy-icon').toggleAttribute('hidden', false);
+    $('copied-icon').toggleAttribute('hidden', true);
+    $('copy-text').textContent = 'COPY';
+  }, 1800);
+});
 
-document.getElementById('leave').onclick = () => {
-  roomInput.value = '';
-  toTab({ leave: true });
-};
+$('leave').addEventListener('click', () => {
+  codeInput.value = '';
+  send({ leave: true });
+});
+
+init();

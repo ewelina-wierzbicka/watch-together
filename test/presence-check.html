@@ -1,0 +1,65 @@
+<!doctype html>
+<!-- Open in Chrome (file://) or run headless with --dump-dom. Title becomes PASS or FAIL: <reason>. -->
+<body>
+  <video></video>
+  <script>
+    const SUPABASE_URL = 'https://example.invalid',
+      SUPABASE_KEY = 'x';
+    let listener;
+    window.chrome = {
+      runtime: {
+        getURL: (p) => p,
+        onMessage: { addListener: (f) => (listener = f) },
+      },
+    };
+  </script>
+  <script src="../content.js"></script>
+  <script>
+    const notices = [];
+    addNotice = (t) => notices.push(t);
+    const expect = (cond, why) => {
+      if (!cond) throw new Error(why);
+    };
+    const diff = (joins, leaves) =>
+      handle({ event: 'presence_diff', payload: { joins, leaves } });
+    const m = (name, ref) => ({ metas: [{ name, phx_ref: ref }] });
+    try {
+      listener({ join: 'K7Q4-M2XP', name: 'Maja' }, {}, () => {});
+      expect(!room, 'the example code must never open a room');
+
+      listener({ join: 'ABCD-EFGH', name: 'Maja' }, {}, () => {});
+      ws.onclose = null;
+      handle({ event: 'presence_state', payload: { t: m('Tomek', 't1') } });
+      expect(
+        online.t?.name === 'Tomek' && notices.length === 0,
+        'initial state',
+      );
+
+      diff({ t: m('Tomek', 't2') }, {});
+      diff({}, { t: m('Tomek', 't1') });
+      expect(
+        online.t && notices.length === 0,
+        'reconnect in two messages must not drop Tomek',
+      );
+
+      diff({ t: m('Tom', 't3') }, { t: m('Tomek', 't2') });
+      expect(
+        online.t?.name === 'Tom' && notices.length === 0,
+        'update in one message is silent',
+      );
+
+      diff({ [myId]: m('Maja', 'me1') }, {});
+      expect(notices.length === 0, 'no notice about yourself');
+
+      diff({ o: m('Ola', 'o1') }, {});
+      expect(notices.at(-1) === 'Ola joined the room', 'join notice');
+
+      diff({}, { t: m('Tom', 't3') });
+      expect(!online.t && notices.at(-1) === 'Tom left the room', 'real leave');
+
+      document.title = 'PASS';
+    } catch (e) {
+      document.title = 'FAIL: ' + e.message;
+    }
+  </script>
+</body>

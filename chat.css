@@ -1,0 +1,237 @@
+:host {
+  all: initial;
+}
+* {
+  box-sizing: border-box;
+}
+.wrap {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 2147483647;
+  font-family: 'MFWT Sans', system-ui, sans-serif;
+  color: #e6e2db;
+}
+.mono {
+  font-family: 'MFWT Mono', ui-monospace, monospace;
+}
+button {
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid #b39cff;
+  outline-offset: 2px;
+}
+[hidden] {
+  display: none !important;
+}
+
+.window {
+  width: 320px;
+  display: flex;
+  flex-direction: column;
+  background: #0a0b12;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+}
+.head {
+  height: 48px;
+  flex: none;
+  padding: 0 8px 0 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #101116;
+}
+.titles {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+}
+.sub {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: rgba(230, 226, 219, 0.62);
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.new {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: #0a0b12;
+  background: #b39cff;
+  border-radius: 999px;
+  padding: 3px 8px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.ib {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ib:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.log {
+  height: 292px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  overscroll-behavior: contain;
+}
+.notice {
+  align-self: center;
+  text-align: center;
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(230, 226, 219, 0.62);
+}
+.msg {
+  align-self: flex-start;
+  max-width: 78%;
+}
+.msg.me {
+  align-self: flex-end;
+}
+.meta {
+  font-size: 11px;
+  color: rgba(230, 226, 219, 0.62);
+  margin: 0 0 4px 4px;
+}
+.me .meta {
+  margin: 0 4px 4px 0;
+  text-align: right;
+}
+.text {
+  background: #16171d;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 14px 14px 14px 4px;
+  padding: 9px 12px;
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.me .text {
+  background: rgba(179, 156, 255, 0.16);
+  border-color: rgba(179, 156, 255, 0.32);
+  border-radius: 14px 14px 4px 14px;
+}
+
+.compose {
+  height: 60px;
+  flex: none;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  background: #101116;
+}
+.compose input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 14px;
+  background: #16171d;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 12px;
+  color: #e6e2db;
+  font:
+    13px 'MFWT Sans',
+    system-ui,
+    sans-serif;
+  outline: none;
+}
+.compose input::placeholder {
+  color: rgba(230, 226, 219, 0.56);
+}
+.compose input:focus {
+  border-color: #b39cff;
+  background: #1f2027;
+  box-shadow: 0 0 0 3px rgba(179, 156, 255, 0.14);
+}
+.compose input:disabled {
+  opacity: 0.55;
+}
+.send {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border: 0;
+  border-radius: 12px;
+  background: #b39cff;
+  color: #0a0b12;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.send:hover {
+  opacity: 0.85;
+}
+.send:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.fab {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 0;
+  background: #b39cff;
+  color: #0a0b12;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+}
+.fab:hover {
+  opacity: 0.85;
+}
+.dot {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #f2a7a0;
+  border: 2px solid #0a0b12;
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
