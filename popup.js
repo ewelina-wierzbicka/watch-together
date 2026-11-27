@@ -47,8 +47,27 @@ const SYNC_TEXT = {
   offline: 'Offline. Retrying…',
 };
 
+const SUPPORT_EMAIL = 'info@midnightframe.app';
+function updateReportLink() {
+  const site = current.site ?? 'an unsupported site';
+  const subject = `Watch Together: problem on ${site}`;
+  const body = [
+    'What happened?',
+    '',
+    '',
+    '--- Details (filled in by the extension) ---',
+    `Site: ${site}`,
+    `Detected problems: ${current.problems?.join(', ') || 'none'}`,
+    `Extension version: ${chrome.runtime.getManifest().version}`,
+    `Browser: ${navigator.userAgent}`,
+  ].join('\n');
+  $('report').href =
+    `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
 function render(res) {
   current = res;
+  updateReportLink();
   if (!res.room || res.state === 'full') {
     show('ready');
     setPill('ready', 'Ready');
@@ -93,6 +112,8 @@ async function send(msg) {
   } catch {
     show('none');
     setPill('idle', 'No player');
+    current = {};
+    updateReportLink();
   }
 }
 

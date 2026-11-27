@@ -20,6 +20,7 @@ let lastChat = 0;
 let seekTimer;
 let view = 'open'; // open | min | closed
 let unread = 0;
+let problems = new Set();
 
 const video = () => document.querySelector('video');
 
@@ -56,6 +57,7 @@ function connect(newRoom) {
   room = newRoom;
   retry = RETRY_MIN;
   ui.log.replaceChildren();
+  problems = new Set();
   unread = 0;
   view = 'open';
   if (room) open();
@@ -184,7 +186,14 @@ function seek(time) {
 
 function apply({ action, time }) {
   const v = video();
-  if (!v || !['play', 'pause', 'seeked'].includes(action)) return;
+  if (!['play', 'pause', 'seeked'].includes(action)) return;
+  if (!v) {
+    reportProblem(
+      'no-video',
+      "No video found on this page, so it can't follow the room. Open the movie in this tab.",
+    );
+    return;
+  }
   if (!Number.isFinite(time) || time < 0) return;
   ignoreUntil = Date.now() + 1000;
   if (Math.abs(v.currentTime - time) > 1) seek(time);
@@ -377,6 +386,25 @@ function appendToLog(el) {
   if (atBottom) ui.log.scrollTop = ui.log.scrollHeight;
 }
 
+function reportProblem(key, text, { broken = false } = {}) {
+  if (problems.has(key)) return;
+  problems.add(key);
+  addNotice(broken ? `${text} Report it from the extension's popup.` : text);
+  if (view !== 'open') unread++;
+  render();
+}
+
+window.addEventListener('message', (e) => {
+  if (e.source !== window || e.data?.type !== 'watch-together-seek-result')
+    return;
+  if (!e.data.ok)
+    reportProblem(
+      'netflix-seek',
+      "Jumping in the video isn't working on Netflix right now. Play and pause still sync.",
+      { broken: true },
+    );
+});
+
 function addNotice(text) {
   const el = document.createElement('div');
   el.className = 'label notice';
@@ -456,7 +484,7 @@ function snapshot() {
     name: p.name,
     you: key === myId,
   }));
-  return { room, state, site, people };
+  return { room, state, site, people, problems: [...problems] };
 }
 
 function notifyPopup() {
