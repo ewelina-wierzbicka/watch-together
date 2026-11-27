@@ -22,15 +22,24 @@ function normalize(raw) {
   return s.length > 4 ? `${s.slice(0, 4)}-${s.slice(4, 8)}` : s;
 }
 
+// The pill is a live region: only touch it on a real change, or screen readers re-announce it.
 function setPill(tone, text) {
-  $('pill').dataset.tone = tone;
-  $('pill-text').textContent = text;
+  if ($('pill').dataset.tone !== tone) $('pill').dataset.tone = tone;
+  if ($('pill-text').textContent !== text) $('pill-text').textContent = text;
 }
 
 function show(screen) {
+  const previous = document.body.dataset.screen;
   document.body.dataset.screen = screen;
   for (const s of ['none', 'ready', 'room'])
     $(`screen-${s}`).hidden = s !== screen;
+  if (previous && previous !== screen)
+    $(`screen-${screen}`).querySelector('h1').focus();
+}
+
+function announce(text) {
+  $('announce').textContent = '';
+  setTimeout(() => ($('announce').textContent = text), 50);
 }
 
 const SYNC_TEXT = {
@@ -93,9 +102,11 @@ async function init() {
   const { name } = await chrome.storage.local.get('name');
   nameInput.value = name ?? '';
   await send({});
-  // The popup is a snapshot; refresh so joins, leaves and reconnects show while it is open.
-  setInterval(() => current.room && send({}), 2000);
 }
+
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (msg.update && sender.tab?.id === tabId) render(msg.update);
+});
 
 function saveName() {
   return chrome.storage.local.set({ name: nameInput.value.trim() });
@@ -139,12 +150,13 @@ $('copy').addEventListener('click', async () => {
   btn.dataset.copied = '';
   $('copy-icon').toggleAttribute('hidden', true);
   $('copied-icon').toggleAttribute('hidden', false);
-  $('copy-text').textContent = 'COPIED';
+  $('copy-text').textContent = 'Copied';
+  announce('Room code copied');
   setTimeout(() => {
     delete btn.dataset.copied;
     $('copy-icon').toggleAttribute('hidden', false);
     $('copied-icon').toggleAttribute('hidden', true);
-    $('copy-text').textContent = 'COPY';
+    $('copy-text').textContent = 'Copy';
   }, 1800);
 });
 
@@ -152,5 +164,11 @@ $('leave').addEventListener('click', () => {
   codeInput.value = '';
   send({ leave: true });
 });
+
+const isMac =
+  navigator.userAgentData?.platform === 'macOS' ||
+  /Mac/.test(navigator.platform);
+$('chat-hint').textContent =
+  `${isMac ? 'Option' : 'Alt'}+Shift+C opens the chat on the video page.`;
 
 init();

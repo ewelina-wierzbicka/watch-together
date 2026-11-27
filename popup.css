@@ -36,6 +36,9 @@
   --danger: #f2a7a0;
   --line: rgba(255, 255, 255, 0.07);
   --line-strong: rgba(255, 255, 255, 0.12);
+  --font-sans: 'DM Sans', sans-serif;
+  --font-serif: 'DM Serif Display', serif;
+  --font-mono: 'DM Mono', monospace;
 }
 
 html {
@@ -50,7 +53,7 @@ body {
   position: relative;
   overflow: hidden;
   color: var(--text);
-  font-family: 'DM Sans', sans-serif;
+  font-family: var(--font-sans);
 }
 .glow {
   position: absolute;
@@ -81,10 +84,10 @@ body[data-screen='none'] .glow {
 }
 
 .mono {
-  font-family: 'DM Mono', monospace;
+  font-family: var(--font-mono);
 }
 .serif {
-  font-family: 'DM Serif Display', serif;
+  font-family: var(--font-serif);
 }
 .sr-only {
   position: absolute;
@@ -116,7 +119,7 @@ body[data-screen='none'] .glow {
   gap: 7px;
   padding: 5px 11px;
   border-radius: 999px;
-  font-size: 10px;
+  font-size: 12px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   background: var(--field);
@@ -165,6 +168,9 @@ h1 {
   font-size: 30px;
   line-height: 1;
   letter-spacing: -0.02em;
+}
+h1:focus {
+  outline: none;
 }
 h1 em {
   color: var(--accent);
@@ -231,7 +237,7 @@ h1 em {
 .label {
   display: block;
   margin: 20px 0 8px;
-  font-size: 10px;
+  font-size: 12px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--muted);
@@ -249,9 +255,8 @@ input {
   border: 1px solid var(--line);
   border-radius: 12px;
   color: var(--text);
-  font:
-    14px 'DM Sans',
-    sans-serif;
+  font: inherit;
+  font-size: 14px;
   outline: none;
 }
 input::placeholder {
@@ -263,7 +268,6 @@ input:focus {
   box-shadow: 0 0 0 3px rgba(179, 156, 255, 0.14);
 }
 .code-input {
-  font-family: 'DM Mono', monospace;
   font-size: 15px;
   letter-spacing: 0.18em;
   text-transform: uppercase;
@@ -276,10 +280,11 @@ input:focus {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  font:
-    600 11px 'DM Sans',
-    sans-serif;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
   letter-spacing: 0.08em;
+  text-transform: uppercase;
   cursor: pointer;
 }
 .btn:focus-visible {
@@ -321,7 +326,7 @@ input:focus {
   display: flex;
   align-items: center;
   gap: 12px;
-  font-size: 10px;
+  font-size: 12px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--muted);
@@ -357,7 +362,7 @@ input:focus {
   margin: auto 0 0;
   padding-top: 16px;
   text-align: center;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
   color: var(--faint);
 }
@@ -440,8 +445,8 @@ input:focus {
   white-space: nowrap;
 }
 .person-tag {
-  font-family: 'DM Mono', monospace;
-  font-size: 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--muted);
@@ -479,4 +484,11 @@ svg[hidden] {
 }
 .join-row-off {
   margin-top: 16px;
+}
+
+.hint {
+  margin: 0 0 16px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--faint);
 }

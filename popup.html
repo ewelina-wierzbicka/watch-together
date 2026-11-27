@@ -19,7 +19,9 @@
 
     <!-- 1 · No supported player tab -->
     <main id="screen-none" class="screen" hidden>
-      <h1 class="serif">Watch together,<br /><em>in sync.</em></h1>
+      <h1 class="serif" tabindex="-1">
+        Watch together,<br /><em>in sync.</em>
+      </h1>
       <div class="card card-accent">
         <div class="row-start">
           <div class="chip">
@@ -52,7 +54,7 @@
         <label for="name-off" class="label mono">Your name</label>
         <input id="name-off" type="text" placeholder="e.g. Maja" disabled />
         <button type="button" class="btn btn-secondary btn-wide" disabled>
-          CREATE ROOM
+          Create room
         </button>
         <div class="join-row join-row-off">
           <label for="code-off" class="sr-only">Room code</label>
@@ -64,7 +66,7 @@
             class="mono code-input"
           />
           <button type="button" class="btn btn-secondary join-btn" disabled>
-            JOIN
+            Join
           </button>
         </div>
       </div>
@@ -74,7 +76,9 @@
 
     <!-- 2 · Ready: create or join -->
     <main id="screen-ready" class="screen" hidden>
-      <h1 class="serif">Watch together,<br /><em>in sync.</em></h1>
+      <h1 class="serif" tabindex="-1">
+        Watch together,<br /><em>in sync.</em>
+      </h1>
       <p class="lede">Create a room, or join one with a code.</p>
 
       <div class="card status-card">
@@ -121,7 +125,7 @@
         >
           <path d="M12 5v14M5 12h14" />
         </svg>
-        <span>CREATE ROOM</span>
+        <span>Create room</span>
       </button>
 
       <div class="divider mono">
@@ -140,7 +144,7 @@
           class="mono code-input"
         />
         <button id="join" type="button" class="btn btn-secondary join-btn">
-          JOIN
+          Join
         </button>
       </div>
       <p id="error" class="error" role="alert"></p>
@@ -152,7 +156,7 @@
 
     <!-- 3 · In the room -->
     <main id="screen-room" class="screen" hidden>
-      <h1 class="serif">You're in <em>the room</em></h1>
+      <h1 class="serif" tabindex="-1">You're in <em>the room</em></h1>
       <p class="lede">Play, pause and seek stay in sync for everyone.</p>
 
       <div class="card status-card">
@@ -212,13 +216,14 @@
             >
               <path d="M5 12.5l4.5 4.5L19 7.5" />
             </svg>
-            <span id="copy-text">COPY</span>
+            <span id="copy-text">Copy</span>
           </button>
         </div>
       </div>
 
       <div id="watching-label" class="label mono"></div>
-      <ul id="people" class="people"></ul>
+      <ul id="people" class="people" aria-labelledby="watching-label"></ul>
+      <p id="chat-hint" class="hint"></p>
 
       <button id="leave" type="button" class="btn btn-leave">
         <svg
@@ -236,9 +241,11 @@
             d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4M16 8l4 4-4 4M20 12H9"
           />
         </svg>
-        <span>LEAVE ROOM</span>
+        <span>Leave room</span>
       </button>
     </main>
+
+    <p id="announce" class="sr-only" role="status"></p>
 
     <script src="popup.js"></script>
   </body>

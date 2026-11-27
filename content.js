@@ -247,7 +247,7 @@ shadow.innerHTML = `
       ${ICONS.mark}
       <div class="titles">
         <h2 class="title" id="mfwt-title">Room chat</h2>
-        <span class="sub mono" data-sub></span>
+        <span class="label sub" data-sub></span>
       </div>
       <span class="new mono" data-new hidden></span>
       <button type="button" class="ib" data-min aria-label="Minimize chat" aria-expanded="true">${ICONS.min}</button>
@@ -256,7 +256,7 @@ shadow.innerHTML = `
     <div data-body>
       <div class="log" data-log role="log" aria-live="polite" aria-label="Messages" tabindex="0"></div>
       <form class="compose" data-form>
-        <input type="text" data-input aria-label="Message the room" placeholder="Message the room" maxlength="500" autocomplete="off" />
+        <input type="text" data-input aria-label="Message the room" aria-keyshortcuts="Alt+Shift+C" placeholder="Message the room" maxlength="500" autocomplete="off" />
         <button type="submit" class="send" data-send aria-label="Send message">${ICONS.send}</button>
       </form>
     </div>
@@ -291,6 +291,7 @@ const STATUS = {
 let lastStatus = '';
 
 function render() {
+  notifyPopup();
   ui.wrap.hidden = !room;
   const count = Object.keys(online).length;
   const status = STATUS[state];
@@ -340,7 +341,29 @@ function setView(next, focusTarget) {
 ui.min.addEventListener('click', () =>
   setView(view === 'min' ? 'open' : 'min', ui.min),
 );
-ui.close.addEventListener('click', () => setView('closed'));
+ui.close.addEventListener('click', () => {
+  ui.close.blur();
+  setView('closed');
+});
+
+document.addEventListener(
+  'keydown',
+  (e) => {
+    if (
+      !room ||
+      !e.altKey ||
+      !e.shiftKey ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.code !== 'KeyC'
+    )
+      return;
+    e.preventDefault();
+    e.stopPropagation();
+    setView('open', ui.input.disabled ? ui.log : ui.input);
+  },
+  true,
+);
 ui.fab.addEventListener('click', () => setView('open', ui.input));
 
 const time = () =>
@@ -356,7 +379,7 @@ function appendToLog(el) {
 
 function addNotice(text) {
   const el = document.createElement('div');
-  el.className = 'notice mono';
+  el.className = 'label notice';
   el.textContent = text;
   appendToLog(el);
 }
@@ -425,9 +448,21 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     connect(msg.join);
   }
   if (msg.leave) connect(null);
+  reply(snapshot());
+});
+
+function snapshot() {
   const people = Object.entries(online).map(([key, p]) => ({
     name: p.name,
     you: key === myId,
   }));
-  reply({ room, state, site, people });
-});
+  return { room, state, site, people };
+}
+
+function notifyPopup() {
+  try {
+    chrome.runtime.sendMessage({ update: snapshot() }).catch(() => { });
+  } catch {
+    // Orphaned script: the popup belongs to the new copy now.
+  }
+}
