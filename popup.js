@@ -47,7 +47,7 @@ const SYNC_TEXT = {
   offline: 'Offline. Retrying…',
 };
 
-const SUPPORT_EMAIL = 'info@midnightframe.app';
+const SUPPORT_EMAIL = 'midnightframeapp@gmail.com';
 function updateReportLink() {
   const site = current.site ?? 'an unsupported site';
   const subject = `Watch Together: problem on ${site}`;
