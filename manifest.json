@@ -29,10 +29,10 @@
         "https://www.netflix.com/*",
         "https://www.disneyplus.com/*",
         "https://www.primevideo.com/*",
-        "https://*.hbomax.com/*",
-        "https://play.max.com/*",
+        "https://www.hbomax.com/*",
         "https://www.youtube.com/*"
-      ]
+      ],
+      "use_dynamic_url": true
     }
   ],
   "content_scripts": [
@@ -41,8 +41,7 @@
         "https://www.netflix.com/*",
         "https://www.disneyplus.com/*",
         "https://www.primevideo.com/*",
-        "https://*.hbomax.com/*",
-        "https://play.max.com/*",
+        "https://www.hbomax.com/*",
         "https://www.youtube.com/*"
       ],
       "js": ["config.js", "content.js"]

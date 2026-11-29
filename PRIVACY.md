@@ -1,6 +1,6 @@
 # Privacy Policy: MidnightFrame: Watch Together
 
-_Last updated: 27 November 2026_
+_Last updated: 29 November 2026_
 
 MidnightFrame: Watch Together is a Chrome extension that keeps a video in sync between friends and adds a small chat next to it. It is made by MidnightFrame, an independent developer. Questions about this policy: **midnightframeapp@gmail.com**.
 
@@ -33,6 +33,10 @@ Everyone who has your room code sees your name, your messages and your play, pau
 Room data travels through **Supabase Realtime**, a messaging service run by Supabase Inc., hosted in **West EU (Ireland)**. Messages are passed on to the people in the room and are **not stored** in a database. When everyone leaves, the room no longer exists.
 
 Like any online service, Supabase receives your IP address when the extension connects, and may keep short-lived technical logs to run and protect the service. See the [Supabase Privacy Policy](https://supabase.com/privacy).
+
+## What the streaming site can see
+
+The chat appears inside the streaming site's page. The extension keeps it walled off from the site's code, but like any typing on a web page, the site's own scripts could technically see the keys you press while you type a message. We have no reason to think any of these sites do this, but avoid typing anything private, such as passwords, into the chat.
 
 ## What stays on your computer
 

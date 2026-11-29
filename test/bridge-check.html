@@ -14,6 +14,7 @@
       },
     };
     // Stand-in for disney-bridge.js: publishes the movie clock and moves it on a bridge jump.
+    window.WT_TEST_DISNEY = true;
     document.documentElement.dataset.wtTime = '848';
     const bridgeJumps = [];
     window.addEventListener('message', (e) => {
@@ -59,26 +60,34 @@
       });
       expect(syncs().at(-1)?.time === 848, "a newcomer gets the movie's time");
 
-      ignoreUntil = 0;
-      movie.pause = () => {};
-      apply({ action: 'pause', time: 900 });
-      setTimeout(() => {
-        try {
+      // A "seek failed" nobody asked for is a fake and must be ignored.
+      window.postMessage(
+        { type: 'watch-together-seek-result', ok: false },
+        '*',
+      );
+      const step = (fn, ms) =>
+        setTimeout(() => {
+          try {
+            fn();
+          } catch (e) {
+            document.title = 'FAIL: ' + e.message;
+          }
+        }, ms);
+      step(() => {
+        expect(!problems.has('Player-seek'), 'a fake "seek failed" is ignored');
+        ignoreUntil = 0;
+        movie.pause = () => {};
+        apply({ action: 'pause', time: 900 });
+        step(() => {
           expect(bridgeJumps.at(-1) === 900, 'a jump goes through the bridge');
-          setTimeout(() => {
-            try {
-              expect(
-                !problems.has('Player-seek'),
-                'a jump that landed is not reported',
-              );
-              document.title = 'PASS';
-            } catch (e) {
-              document.title = 'FAIL: ' + e.message;
-            }
+          step(() => {
+            expect(
+              !problems.has('Player-seek'),
+              'a jump that landed is not reported',
+            );
+            document.title = 'PASS';
           }, 1700);
-        } catch (e) {
-          document.title = 'FAIL: ' + e.message;
-        }
+        }, 50);
       }, 50);
     } catch (e) {
       document.title = 'FAIL: ' + e.message;

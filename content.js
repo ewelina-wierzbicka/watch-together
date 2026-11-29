@@ -4,10 +4,14 @@ const RETRY_MIN = 2000;
 const RETRY_MAX = 60000;
 
 const isNetflix = location.hostname.endsWith('netflix.com');
+const isDisney =
+  location.hostname.endsWith('disneyplus.com') ||
+  globalThis.WT_TEST_DISNEY === true;
 
 // Where a site's player keeps its own clock (Disney+), a bridge script in the page publishes
 // the movie's real time here; the <video> element's own time would be meaningless to others.
-const bridgeTime = () => document.documentElement.dataset.wtTime;
+const bridgeTime = () =>
+  isDisney ? document.documentElement.dataset.wtTime : undefined;
 const position = (v) =>
   bridgeTime() !== undefined ? Number(bridgeTime()) : v.currentTime;
 let ws,
@@ -26,6 +30,7 @@ let lastChat = 0;
 let seekTimer;
 let hookTimer;
 let seekCount = 0;
+let seekAnswerUntil = 0;
 let view = 'open'; // open | min | closed
 let unread = 0;
 let problems = new Set();
@@ -198,9 +203,9 @@ function handle(msg) {
     // Joins before leaves, as Phoenix does: an update's new connection lands before its old one goes.
     const arrived = addConnections(msg.payload.joins ?? {});
     const departed = removeConnections(msg.payload.leaves ?? {});
-    for (const { key, name } of arrived) {
-      addNotice(`${name} joined the room`);
-      sendStateTo(key);
+    for (const { key, name } of arrived) addNotice(`${name} joined the room`);
+    if (arrived.length && isCatchUpResponder(arrived)) {
+      for (const { key } of arrived) sendStateTo(key);
     }
     for (const name of departed) addNotice(`${name} left the room`);
     render();
@@ -216,11 +221,24 @@ function handle(msg) {
     );
 }
 
-// Nothing else brings a newcomer to the room's moment: sync only travels on play, pause
-// and seek. Everyone already watching tells them where they are; the last answer wins.
+function isCatchUpResponder(arrived) {
+  const newcomers = new Set(arrived.map((a) => a.key));
+  const members = [myId, ...Object.keys(online)].filter(
+    (k) => !newcomers.has(k),
+  );
+  return members.sort()[0] === myId;
+}
+
+// Nothing else brings a newcomer to the room's moment: sync only travels on play, pause and
+// seek. At most 10 catch-ups a minute, so a join/leave loop stays cheap even for the responder.
+let catchUps = [];
 function sendStateTo(key) {
+  const now = Date.now();
+  catchUps = catchUps.filter((t) => now - t < 60000);
+  if (catchUps.length >= 10) return;
   const v = video();
   if (!v) return;
+  catchUps.push(now);
   broadcast('sync', {
     action: v.paused ? 'pause' : 'play',
     time: position(v),
@@ -239,8 +257,11 @@ function seekBroken() {
 function seek(v, time) {
   const id = ++seekCount;
   const startedAt = Date.now();
+  // Any script on the page can post a fake "seek failed": only listen right after asking.
+  if (isNetflix || bridgeTime() !== undefined)
+    seekAnswerUntil = Date.now() + 5000;
   if (isNetflix) {
-// Netflix crashes (M7375) when currentTime is set directly; use its player API.
+    // Netflix crashes (M7375) when currentTime is set directly; use its player API.
     window.postMessage({ type: 'watch-together-seek', time }, '*');
   } else if (bridgeTime() !== undefined) {
     window.postMessage({ type: 'watch-together-bridge-seek', time }, '*');
@@ -395,7 +416,7 @@ function render() {
   ui.wrap.hidden = !room;
   const count = Object.keys(online).length;
   const status = STATUS[state];
-  ui.sub.textContent = status ?? `${room} · ${count} in room`;
+  ui.sub.textContent = status ?? `${count} in room`;
 
   // Announce connection changes once, not on every render.
   if ((status ?? 'Connected') !== lastStatus) {
@@ -488,6 +509,8 @@ function reportProblem(key, text, { broken = false } = {}) {
 window.addEventListener('message', (e) => {
   if (e.source !== window || e.data?.type !== 'watch-together-seek-result')
     return;
+  if (Date.now() > seekAnswerUntil) return;
+  seekAnswerUntil = 0;
   if (!e.data.ok) seekBroken();
 });
 
@@ -549,7 +572,6 @@ const SITES = {
   'disneyplus.com': 'Disney+',
   'primevideo.com': 'Prime Video',
   'hbomax.com': 'HBO Max',
-  'max.com': 'HBO Max',
   'youtube.com': 'YouTube',
 };
 const site =

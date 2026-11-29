@@ -46,6 +46,14 @@
 
       expect(video() === movie, 'the movie inside the shadow root is found');
 
+      // Off Disney+, a clock attribute set by the page itself must be ignored.
+      document.documentElement.dataset.wtTime = '999';
+      expect(
+        position(movie) === movie.currentTime,
+        'a faked page clock is ignored',
+      );
+      delete document.documentElement.dataset.wtTime;
+
       movie.dispatchEvent(new Event('play'));
       expect(
         syncs().at(-1)?.payload.payload.action === 'play',
@@ -83,6 +91,27 @@
           expect(
             catchUp?.to === 'b' && catchUp.action === 'pause',
             'a newcomer gets our state',
+          );
+
+          // With a member whose key sorts first, they answer newcomers, not us.
+          handle({
+            event: 'presence_diff',
+            payload: {
+              joins: { '!first': { metas: [{ name: 'Ola', phx_ref: 'f1' }] } },
+              leaves: {},
+            },
+          });
+          const before = syncs().length;
+          handle({
+            event: 'presence_diff',
+            payload: {
+              joins: { c: { metas: [{ name: 'Ala', phx_ref: 'c1' }] } },
+              leaves: {},
+            },
+          });
+          expect(
+            syncs().length === before,
+            'only one member answers a newcomer',
           );
 
           // A catch-up meant for someone else is ignored.
