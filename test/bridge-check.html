@@ -1,0 +1,87 @@
+<!doctype html>
+<!-- A Disney+-style player with its own clock: the <video> says 36s, the movie is at 848s.
+     Sync must send and apply the movie's time, and jump through the bridge. Title becomes PASS or FAIL: <reason>. -->
+<body>
+  <video style="width: 640px; height: 360px"></video>
+  <script>
+    const SUPABASE_URL = 'https://example.invalid',
+      SUPABASE_KEY = 'x';
+    let listener;
+    window.chrome = {
+      runtime: {
+        getURL: (p) => p,
+        onMessage: { addListener: (f) => (listener = f) },
+      },
+    };
+    // Stand-in for disney-bridge.js: publishes the movie clock and moves it on a bridge jump.
+    document.documentElement.dataset.wtTime = '848';
+    const bridgeJumps = [];
+    window.addEventListener('message', (e) => {
+      if (e.data?.type !== 'watch-together-bridge-seek') return;
+      bridgeJumps.push(e.data.time);
+      document.documentElement.dataset.wtTime = String(e.data.time);
+      window.postMessage({ type: 'watch-together-seek-result', ok: true }, '*');
+    });
+  </script>
+  <script src="../content.js"></script>
+  <script>
+    const expect = (cond, why) => {
+      if (!cond) throw new Error(why);
+    };
+    const movie = document.querySelector('video');
+    const sent = [];
+    const syncs = () =>
+      sent
+        .filter((m) => m.payload?.event === 'sync')
+        .map((m) => m.payload.payload);
+    try {
+      listener({ join: 'ABCD-EFGH', name: 'Maja' }, {}, () => {});
+      ws.onclose = null;
+      ws.close();
+      ws = {
+        readyState: WebSocket.OPEN,
+        send: (m) => sent.push(JSON.parse(m)),
+        close() {},
+      };
+
+      movie.dispatchEvent(new Event('pause'));
+      expect(
+        syncs().at(-1)?.time === 848,
+        "the movie's time is sent, not the video element's",
+      );
+
+      handle({
+        event: 'presence_diff',
+        payload: {
+          joins: { b: { metas: [{ name: 'Tomek', phx_ref: 'b1' }] } },
+          leaves: {},
+        },
+      });
+      expect(syncs().at(-1)?.time === 848, "a newcomer gets the movie's time");
+
+      ignoreUntil = 0;
+      movie.pause = () => {};
+      apply({ action: 'pause', time: 900 });
+      setTimeout(() => {
+        try {
+          expect(bridgeJumps.at(-1) === 900, 'a jump goes through the bridge');
+          setTimeout(() => {
+            try {
+              expect(
+                !problems.has('Player-seek'),
+                'a jump that landed is not reported',
+              );
+              document.title = 'PASS';
+            } catch (e) {
+              document.title = 'FAIL: ' + e.message;
+            }
+          }, 1700);
+        } catch (e) {
+          document.title = 'FAIL: ' + e.message;
+        }
+      }, 50);
+    } catch (e) {
+      document.title = 'FAIL: ' + e.message;
+    }
+  </script>
+</body>

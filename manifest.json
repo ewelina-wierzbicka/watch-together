@@ -29,6 +29,7 @@
         "https://www.netflix.com/*",
         "https://www.disneyplus.com/*",
         "https://www.primevideo.com/*",
+        "https://*.hbomax.com/*",
         "https://play.max.com/*",
         "https://www.youtube.com/*"
       ]
@@ -40,6 +41,7 @@
         "https://www.netflix.com/*",
         "https://www.disneyplus.com/*",
         "https://www.primevideo.com/*",
+        "https://*.hbomax.com/*",
         "https://play.max.com/*",
         "https://www.youtube.com/*"
       ],
@@ -48,6 +50,11 @@
     {
       "matches": ["https://www.netflix.com/*"],
       "js": ["netflix-seek.js"],
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://www.disneyplus.com/*"],
+      "js": ["disney-bridge.js"],
       "world": "MAIN"
     }
   ]

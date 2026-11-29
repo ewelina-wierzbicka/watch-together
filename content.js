@@ -4,6 +4,12 @@ const RETRY_MIN = 2000;
 const RETRY_MAX = 60000;
 
 const isNetflix = location.hostname.endsWith('netflix.com');
+
+// Where a site's player keeps its own clock (Disney+), a bridge script in the page publishes
+// the movie's real time here; the <video> element's own time would be meaningless to others.
+const bridgeTime = () => document.documentElement.dataset.wtTime;
+const position = (v) =>
+  bridgeTime() !== undefined ? Number(bridgeTime()) : v.currentTime;
 let ws,
   room,
   heartbeat,
@@ -18,11 +24,35 @@ let retry = RETRY_MIN;
 let retryTimer;
 let lastChat = 0;
 let seekTimer;
+let hookTimer;
+let seekCount = 0;
 let view = 'open'; // open | min | closed
 let unread = 0;
 let problems = new Set();
 
-const video = () => document.querySelector('video');
+// Some players (Disney+) keep their <video> inside a shadow root, where a plain
+// document query can't see it. Search open shadow roots too.
+function allVideos(root = document, found = []) {
+  found.push(...root.querySelectorAll('video'));
+  for (const el of root.querySelectorAll('*')) {
+    if (el.shadowRoot) allVideos(el.shadowRoot, found);
+  }
+  return found;
+}
+
+// The movie is the largest video on the page; hover previews and trailers are smaller.
+function video() {
+  let best = null;
+  let bestArea = -1;
+  for (const v of allVideos()) {
+    const area = v.clientWidth * v.clientHeight;
+    if (area > bestArea) {
+      best = v;
+      bestArea = area;
+    }
+  }
+  return best;
+}
 
 function push(sock, topic, event, payload) {
   if (sock?.readyState === WebSocket.OPEN) {
@@ -60,7 +90,12 @@ function connect(newRoom) {
   problems = new Set();
   unread = 0;
   view = 'open';
-  if (room) open();
+  clearInterval(hookTimer);
+  if (room) {
+    hookVideos();
+    hookTimer = setInterval(hookVideos, 2000);
+    open();
+  }
   render();
 }
 
@@ -120,7 +155,7 @@ function addConnections(entries) {
       person.name = cleanName(meta.name);
     }
     online[key] = person;
-    if (isNew && key !== myId) arrived.push(person.name);
+    if (isNew && key !== myId) arrived.push({ key, name: person.name });
   }
   return arrived;
 }
@@ -163,13 +198,16 @@ function handle(msg) {
     // Joins before leaves, as Phoenix does: an update's new connection lands before its old one goes.
     const arrived = addConnections(msg.payload.joins ?? {});
     const departed = removeConnections(msg.payload.leaves ?? {});
-    for (const name of arrived) addNotice(`${name} joined the room`);
+    for (const { key, name } of arrived) {
+      addNotice(`${name} joined the room`);
+      sendStateTo(key);
+    }
     for (const name of departed) addNotice(`${name} left the room`);
     render();
   }
   if (msg.event !== 'broadcast') return;
   const { event, payload } = msg.payload;
-  if (event === 'sync') apply(payload);
+  if (event === 'sync' && (!payload.to || payload.to === myId)) apply(payload);
   if (event === 'chat')
     addMessage(
       cleanName(payload.name),
@@ -178,10 +216,48 @@ function handle(msg) {
     );
 }
 
-function seek(time) {
-  // Netflix crashes (M7375) when currentTime is set directly; use its player API.
-  if (isNetflix) window.postMessage({ type: 'watch-together-seek', time }, '*');
-  else video().currentTime = time;
+// Nothing else brings a newcomer to the room's moment: sync only travels on play, pause
+// and seek. Everyone already watching tells them where they are; the last answer wins.
+function sendStateTo(key) {
+  const v = video();
+  if (!v) return;
+  broadcast('sync', {
+    action: v.paused ? 'pause' : 'play',
+    time: position(v),
+    to: key,
+  });
+}
+
+function seekBroken() {
+  reportProblem(
+    `${site}-seek`,
+    `Jumping in the video isn't working on ${site} right now. Play and pause still sync.`,
+    { broken: true },
+  );
+}
+
+function seek(v, time) {
+  const id = ++seekCount;
+  const startedAt = Date.now();
+  if (isNetflix) {
+// Netflix crashes (M7375) when currentTime is set directly; use its player API.
+    window.postMessage({ type: 'watch-together-seek', time }, '*');
+  } else if (bridgeTime() !== undefined) {
+    window.postMessage({ type: 'watch-together-bridge-seek', time }, '*');
+  } else {
+    try {
+      v.currentTime = time;
+    } catch {
+      seekBroken();
+      return;
+    }
+  }
+  // Some players quietly put the time back. Check it stuck, allowing for playback since.
+  setTimeout(() => {
+    if (id !== seekCount) return;
+    const elapsed = v.paused ? 0 : (Date.now() - startedAt) / 1000;
+    if (Math.abs(position(v) - (time + elapsed)) > 3) seekBroken();
+  }, 1500);
 }
 
 function apply({ action, time }) {
@@ -196,26 +272,41 @@ function apply({ action, time }) {
   }
   if (!Number.isFinite(time) || time < 0) return;
   ignoreUntil = Date.now() + 1000;
-  if (Math.abs(v.currentTime - time) > 1) seek(time);
-  if (action === 'play') v.play();
+  // A failed jump must not cancel the play or pause that came with it.
+  if (Math.abs(position(v) - time) > 1) seek(v, time);
+  if (action === 'play') {
+    v.play()?.catch?.(() =>
+      reportProblem(
+        'autoplay',
+        'Chrome blocked the video from starting. Click the video once, and it will follow the room from then on.',
+      ),
+    );
+  }
   if (action === 'pause') v.pause();
 }
 
-// Media events do not bubble, but capture on document sees every <video>, even ones added later.
-for (const action of ['play', 'pause', 'seeked']) {
-  document.addEventListener(
-    action,
-    (e) => {
-      if (e.target.tagName !== 'VIDEO' || Date.now() < ignoreUntil) return;
-      const send = () =>
-        broadcast('sync', { action, time: e.target.currentTime });
-      // Scrubbing fires seeked many times a second; only the final position is sent.
-      clearTimeout(seekTimer);
-      if (action === 'seeked') seekTimer = setTimeout(send, 300);
-      else send();
-    },
-    true,
-  );
+// Media events don't bubble and don't leave a shadow root, so a listener on the document
+// misses players like Disney+'s. Listen on each video directly instead, and look for new
+// ones every 2s while in a room, since players swap their video between episodes.
+function onMedia(e) {
+  const action = e.type;
+  // Only the movie counts: a hover preview starting must not play everyone's video.
+  if (Date.now() < ignoreUntil || e.target !== video()) return;
+  const send = () => broadcast('sync', { action, time: position(e.target) });
+  // Scrubbing fires seeked many times a second; only the final position is sent.
+  clearTimeout(seekTimer);
+  if (action === 'seeked') seekTimer = setTimeout(send, 300);
+  else send();
+}
+
+const hooked = new WeakSet();
+function hookVideos() {
+  for (const v of allVideos()) {
+    if (hooked.has(v)) continue;
+    hooked.add(v);
+    for (const type of ['play', 'pause', 'seeked'])
+      v.addEventListener(type, onMedia);
+  }
 }
 
 // ---------- Chat window ----------
@@ -397,12 +488,7 @@ function reportProblem(key, text, { broken = false } = {}) {
 window.addEventListener('message', (e) => {
   if (e.source !== window || e.data?.type !== 'watch-together-seek-result')
     return;
-  if (!e.data.ok)
-    reportProblem(
-      'netflix-seek',
-      "Jumping in the video isn't working on Netflix right now. Play and pause still sync.",
-      { broken: true },
-    );
+  if (!e.data.ok) seekBroken();
 });
 
 function addNotice(text) {
@@ -462,7 +548,8 @@ const SITES = {
   'netflix.com': 'Netflix',
   'disneyplus.com': 'Disney+',
   'primevideo.com': 'Prime Video',
-  'max.com': 'Max',
+  'hbomax.com': 'HBO Max',
+  'max.com': 'HBO Max',
   'youtube.com': 'YouTube',
 };
 const site =

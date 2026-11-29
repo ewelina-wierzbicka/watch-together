@@ -1,0 +1,123 @@
+<!doctype html>
+<!-- Sync with a Disney+-style player (video inside a shadow root), newcomer catch-up and a player that refuses jumps. Title becomes PASS or FAIL: <reason>. -->
+<body>
+  <video id="preview" style="width: 80px; height: 45px"></video>
+  <fake-player></fake-player>
+  <script>
+    const SUPABASE_URL = 'https://example.invalid',
+      SUPABASE_KEY = 'x';
+    let listener;
+    window.chrome = {
+      runtime: {
+        getURL: (p) => p,
+        onMessage: { addListener: (f) => (listener = f) },
+      },
+    };
+    customElements.define(
+      'fake-player',
+      class extends HTMLElement {
+        constructor() {
+          super();
+          this.attachShadow({ mode: 'open' }).innerHTML =
+            '<video style="width: 640px; height: 360px"></video>';
+        }
+      },
+    );
+  </script>
+  <script src="../content.js"></script>
+  <script>
+    const expect = (cond, why) => {
+      if (!cond) throw new Error(why);
+    };
+    const movie = document
+      .querySelector('fake-player')
+      .shadowRoot.querySelector('video');
+    const sent = [];
+    const syncs = () => sent.filter((m) => m.payload?.event === 'sync');
+    try {
+      listener({ join: 'ABCD-EFGH', name: 'Maja' }, {}, () => {});
+      ws.onclose = null;
+      ws.close();
+      ws = {
+        readyState: WebSocket.OPEN,
+        send: (m) => sent.push(JSON.parse(m)),
+        close() {},
+      };
+
+      expect(video() === movie, 'the movie inside the shadow root is found');
+
+      movie.dispatchEvent(new Event('play'));
+      expect(
+        syncs().at(-1)?.payload.payload.action === 'play',
+        'playing the movie is sent',
+      );
+
+      const before = syncs().length;
+      document.getElementById('preview').dispatchEvent(new Event('play'));
+      expect(syncs().length === before, 'a small preview starting is not sent');
+
+      // A player swaps its video between episodes: the new one must be picked up.
+      document.querySelector('fake-player').remove();
+      const next = document.createElement('div');
+      next.attachShadow({ mode: 'open' }).innerHTML =
+        '<video style="width: 640px; height: 360px"></video>';
+      document.body.append(next);
+      const episode2 = next.shadowRoot.querySelector('video');
+      setTimeout(() => {
+        try {
+          episode2.dispatchEvent(new Event('pause'));
+          expect(
+            syncs().at(-1)?.payload.payload.action === 'pause',
+            'a video added later is listened to',
+          );
+
+          // Someone joins: we tell only them where we are.
+          handle({
+            event: 'presence_diff',
+            payload: {
+              joins: { b: { metas: [{ name: 'Tomek', phx_ref: 'b1' }] } },
+              leaves: {},
+            },
+          });
+          const catchUp = syncs().at(-1)?.payload.payload;
+          expect(
+            catchUp?.to === 'b' && catchUp.action === 'pause',
+            'a newcomer gets our state',
+          );
+
+          // A catch-up meant for someone else is ignored.
+          let played = false;
+          episode2.play = () => ((played = true), Promise.resolve());
+          handle({
+            event: 'broadcast',
+            payload: {
+              event: 'sync',
+              payload: { action: 'play', time: 0, to: 'someone-else' },
+            },
+          });
+          expect(!played, "another newcomer's catch-up is ignored");
+
+          // A player that refuses a jump must still pause.
+          let paused = false;
+          episode2.pause = () => (paused = true);
+          Object.defineProperty(episode2, 'currentTime', {
+            get: () => 0,
+            set: () => {
+              throw new Error('blocked');
+            },
+          });
+          ignoreUntil = 0;
+          apply({ action: 'pause', time: 600 });
+          expect(paused, 'pause still happens when the jump fails');
+          expect(problems.has('Player-seek'), 'the failed jump is reported');
+
+          document.title = 'PASS';
+        } catch (e) {
+          document.title = 'FAIL: ' + e.message;
+        }
+      }, 2500);
+    } catch (e) {
+      document.title = 'FAIL: ' + e.message;
+    }
+  </script>
+</body>

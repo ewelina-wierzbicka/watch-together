@@ -16,8 +16,18 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
+          url=$(printf '%s' "$SUPABASE_URL" | tr -d "\"' \r\n" | sed 's#/*$##')
+          key=$(printf '%s' "$SUPABASE_ANON_KEY" | tr -d "\"' \r\n")
+          if ! printf '%s' "$url" | grep -Eq '^https://[a-z0-9-]+\.supabase\.co$'; then
+            echo "::error::SUPABASE_URL must look like https://<project>.supabase.co"
+            exit 1
+          fi
+          if [ -z "$key" ]; then
+            echo "::error::SUPABASE_ANON_KEY is empty"
+            exit 1
+          fi
           curl --fail-with-body --silent --show-error -X POST \
-            "$SUPABASE_URL/rest/v1/rpc/keep_alive" \
-            -H "apikey: $SUPABASE_ANON_KEY" \
+            "$url/rest/v1/rpc/keep_alive" \
+            -H "apikey: $key" \
             -H 'Content-Type: application/json' \
             -d '{}'

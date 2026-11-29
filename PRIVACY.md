@@ -48,7 +48,7 @@ If you click the email address at the bottom of the popup, your own mail app ope
 ## Permissions
 
 - **Storage:** to remember your name.
-- **Access to Netflix, Disney+, Prime Video, Max and YouTube:** to find the video player and show the chat on those sites. The extension does not run on any other site.
+- **Access to Netflix, Disney+, Prime Video, HBO Max and YouTube:** to find the video player and show the chat on those sites. The extension does not run on any other site.
 
 ## Your rights
 

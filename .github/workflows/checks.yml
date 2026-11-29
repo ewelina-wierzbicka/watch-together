@@ -15,10 +15,14 @@ jobs:
         run: for f in *.js; do node --check "$f"; done
       - name: Formatting
         run: npx --yes prettier@3.10.1 --check .
-      - name: Presence test
+      - name: Tests
         run: |
-          title=$(google-chrome --headless --no-sandbox --disable-gpu \
-            --allow-file-access-from-files --virtual-time-budget=500 \
-            --dump-dom "file://$PWD/test/presence-check.html" | grep -o '<title>[^<]*')
-          echo "$title"
-          [ "$title" = "<title>PASS" ]
+          status=0
+          for t in test/*.html; do
+            title=$(google-chrome --headless --no-sandbox --disable-gpu \
+              --allow-file-access-from-files --virtual-time-budget=4000 \
+              --dump-dom "file://$PWD/$t" | grep -o '<title>[^<]*' | sed 's/<title>//')
+            echo "$t: $title"
+            [ "$title" = "PASS" ] || status=1
+          done
+          exit $status
