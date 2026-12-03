@@ -1,50 +1,57 @@
 <!doctype html>
-<!-- Sync with a Disney+-style player (video inside a shadow root), newcomer catch-up and a player that refuses jumps. Title becomes PASS or FAIL: <reason>. -->
+<!-- State sync on a normal player: what is sent, a hover preview and a swapped video, newcomer
+     catch-up, following the room under a lock, and a player that refuses jumps.
+     Title becomes PASS or FAIL: <reason>. -->
 <body>
   <video id="preview" style="width: 80px; height: 45px"></video>
-  <fake-player></fake-player>
+  <video id="movie" style="width: 640px; height: 360px"></video>
+  <script src="harness.js"></script>
   <script>
-    const SUPABASE_URL = 'https://example.invalid',
-      SUPABASE_KEY = 'x';
-    let listener;
-    window.chrome = {
-      runtime: {
-        getURL: (p) => p,
-        onMessage: { addListener: (f) => (listener = f) },
-      },
-    };
-    customElements.define(
-      'fake-player',
-      class extends HTMLElement {
-        constructor() {
-          super();
-          this.attachShadow({ mode: 'open' }).innerHTML =
-            '<video style="width: 640px; height: 360px"></video>';
-        }
-      },
-    );
+    // A <video> without media can't really play: give it a controllable state that fires the
+    // same events a real one would.
+    function fake(v) {
+      const st = { paused: true, time: 0 };
+      Object.defineProperty(v, 'paused', {
+        get: () => st.paused,
+        configurable: true,
+      });
+      Object.defineProperty(v, 'currentTime', {
+        get: () => st.time,
+        set: (t) => {
+          st.time = t;
+          v.dispatchEvent(new Event('seeked'));
+        },
+        configurable: true,
+      });
+      v.play = () => {
+        st.paused = false;
+        v.dispatchEvent(new Event('play'));
+        return Promise.resolve();
+      };
+      v.pause = () => {
+        st.paused = true;
+        v.dispatchEvent(new Event('pause'));
+      };
+      return v;
+    }
   </script>
   <script src="../content.js"></script>
   <script>
-    const expect = (cond, why) => {
-      if (!cond) throw new Error(why);
-    };
-    const movie = document
-      .querySelector('fake-player')
-      .shadowRoot.querySelector('video');
-    const sent = [];
-    const syncs = () => sent.filter((m) => m.payload?.event === 'sync');
-    try {
-      listener({ join: 'ABCD-EFGH', name: 'Maja' }, {}, () => {});
-      ws.onclose = null;
-      ws.close();
-      ws = {
-        readyState: WebSocket.OPEN,
-        send: (m) => sent.push(JSON.parse(m)),
-        close() {},
-      };
+    const join = (key, name) =>
+      handle({
+        event: 'presence_diff',
+        payload: {
+          joins: { [key]: { metas: [{ name, phx_ref: key }] } },
+          leaves: {},
+        },
+      });
 
-      expect(video() === movie, 'the movie inside the shadow root is found');
+    const movie = fake(document.getElementById('movie'));
+    let episode2, sentBefore;
+
+    then(0, () => {
+      joinRoom();
+      expect(video() === movie, 'the movie is found, not the preview');
 
       // Off Disney+, a clock attribute set by the page itself must be ignored.
       document.documentElement.dataset.wtTime = '999';
@@ -54,99 +61,71 @@
       );
       delete document.documentElement.dataset.wtTime;
 
-      movie.dispatchEvent(new Event('play'));
+      movie.play();
+    });
+    then(900, () => {
+      const s = syncs().at(-1);
       expect(
-        syncs().at(-1)?.payload.payload.action === 'play',
-        'playing the movie is sent',
+        s?.paused === false && s.time === 0,
+        'the user playing is sent as the new state',
+      );
+      document.getElementById('preview').dispatchEvent(new Event('play'));
+    });
+    then(900, () => {
+      expect(syncs().length === 1, 'a small preview starting is not sent');
+      // A player swaps its video between episodes: the new one must be picked up.
+      movie.remove();
+      const next = document.createElement('video');
+      next.style.cssText = 'width: 640px; height: 360px';
+      document.body.append(next);
+      episode2 = fake(next);
+      episode2.pause();
+    });
+    then(900, () => {
+      expect(
+        syncs().at(-1)?.paused === true,
+        'a video added later is listened to',
       );
 
+      // Someone joins: we tell only them where we are.
+      join('b', 'Tomek');
+      const s = syncs().at(-1);
+      expect(s?.to === 'b' && s.paused === true, 'a newcomer gets our state');
+
+      // With a member whose key sorts first, they answer newcomers, not us.
+      join('!first', 'Ola');
       const before = syncs().length;
-      document.getElementById('preview').dispatchEvent(new Event('play'));
-      expect(syncs().length === before, 'a small preview starting is not sent');
+      join('c', 'Ala');
+      expect(syncs().length === before, 'only one member answers a newcomer');
 
-      // A player swaps its video between episodes: the new one must be picked up.
-      document.querySelector('fake-player').remove();
-      const next = document.createElement('div');
-      next.attachShadow({ mode: 'open' }).innerHTML =
-        '<video style="width: 640px; height: 360px"></video>';
-      document.body.append(next);
-      const episode2 = next.shadowRoot.querySelector('video');
-      setTimeout(() => {
-        try {
-          episode2.dispatchEvent(new Event('pause'));
-          expect(
-            syncs().at(-1)?.payload.payload.action === 'pause',
-            'a video added later is listened to',
-          );
+      // A catch-up meant for someone else is ignored.
+      fromRoom({ paused: false, time: 0, to: 'someone-else' });
+      expect(episode2.paused, "another newcomer's catch-up is ignored");
 
-          // Someone joins: we tell only them where we are.
-          handle({
-            event: 'presence_diff',
-            payload: {
-              joins: { b: { metas: [{ name: 'Tomek', phx_ref: 'b1' }] } },
-              leaves: {},
-            },
-          });
-          const catchUp = syncs().at(-1)?.payload.payload;
-          expect(
-            catchUp?.to === 'b' && catchUp.action === 'pause',
-            'a newcomer gets our state',
-          );
+      // The room plays: we follow, and our video's own events on the way are not sent back.
+      sentBefore = syncs().length;
+      fromRoom({ paused: false, time: 0 });
+    });
+    then(900, () => {
+      expect(!episode2.paused, 'we follow the room');
+      expect(
+        syncs().length === sentBefore,
+        "following the room doesn't send anything back",
+      );
+      expect(target === null, 'the lock lifts once we are there');
 
-          // With a member whose key sorts first, they answer newcomers, not us.
-          handle({
-            event: 'presence_diff',
-            payload: {
-              joins: { '!first': { metas: [{ name: 'Ola', phx_ref: 'f1' }] } },
-              leaves: {},
-            },
-          });
-          const before = syncs().length;
-          handle({
-            event: 'presence_diff',
-            payload: {
-              joins: { c: { metas: [{ name: 'Ala', phx_ref: 'c1' }] } },
-              leaves: {},
-            },
-          });
-          expect(
-            syncs().length === before,
-            'only one member answers a newcomer',
-          );
-
-          // A catch-up meant for someone else is ignored.
-          let played = false;
-          episode2.play = () => ((played = true), Promise.resolve());
-          handle({
-            event: 'broadcast',
-            payload: {
-              event: 'sync',
-              payload: { action: 'play', time: 0, to: 'someone-else' },
-            },
-          });
-          expect(!played, "another newcomer's catch-up is ignored");
-
-          // A player that refuses a jump must still pause.
-          let paused = false;
-          episode2.pause = () => (paused = true);
-          Object.defineProperty(episode2, 'currentTime', {
-            get: () => 0,
-            set: () => {
-              throw new Error('blocked');
-            },
-          });
-          ignoreUntil = 0;
-          apply({ action: 'pause', time: 600 });
-          expect(paused, 'pause still happens when the jump fails');
-          expect(problems.has('Player-seek'), 'the failed jump is reported');
-
-          document.title = 'PASS';
-        } catch (e) {
-          document.title = 'FAIL: ' + e.message;
-        }
-      }, 2500);
-    } catch (e) {
-      document.title = 'FAIL: ' + e.message;
-    }
+      // A player that refuses a jump: the pause still happens and the jump is reported.
+      Object.defineProperty(episode2, 'currentTime', {
+        get: () => 0,
+        set: () => {
+          throw new Error('blocked');
+        },
+        configurable: true,
+      });
+      fromRoom({ paused: true, time: 600 });
+      expect(episode2.paused, 'pause still happens when the jump fails');
+      expect(problems.has('Player-seek'), 'the failed jump is reported');
+    });
+    run();
   </script>
 </body>

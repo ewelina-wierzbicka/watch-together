@@ -1,54 +1,76 @@
 <!doctype html>
-<!-- A Disney+-style player with its own clock: the <video> says 36s, the movie is at 848s.
-     Sync must send and apply the movie's time, and jump through the bridge. Title becomes PASS or FAIL: <reason>. -->
+<!-- State sync on a Disney+-style player: its own clock (the <video> says 36s, the movie is at
+     848s), play/pause/jumps through the bridge, and a player that slips back to playing after
+     a jump. Title becomes PASS or FAIL: <reason>. -->
 <body>
   <video style="width: 640px; height: 360px"></video>
+  <script src="harness.js"></script>
   <script>
-    const SUPABASE_URL = 'https://example.invalid',
-      SUPABASE_KEY = 'x';
-    let listener;
-    window.chrome = {
-      runtime: {
-        getURL: (p) => p,
-        onMessage: { addListener: (f) => (listener = f) },
-      },
-    };
-    // Stand-in for disney-bridge.js: publishes the movie clock and moves it on a bridge jump.
     window.WT_TEST_DISNEY = true;
+
+    // Stand-in for Disney+ and disney-bridge.js: the movie clock lives in data-wt-time, play,
+    // pause and jumps arrive as bridge messages and fire the <video>'s events like Disney+ does.
+    const movie = document.querySelector('video');
+    const st = { paused: true, resumeAfterSeek: false, lagOnce: 0 };
+    // The movie clock moves on while playing, like a real player.
+    setInterval(() => {
+      const d = document.documentElement.dataset;
+      if (!st.paused && d.wtTime !== undefined)
+        d.wtTime = String(Number(d.wtTime) + 0.1);
+    }, 100);
+    Object.defineProperty(movie, 'paused', { get: () => st.paused });
+    Object.defineProperty(movie, 'currentTime', { get: () => 36 });
     document.documentElement.dataset.wtTime = '848';
-    const bridgeJumps = [];
+    const bridgeLog = [];
     window.addEventListener('message', (e) => {
-      if (e.data?.type !== 'watch-together-bridge-seek') return;
-      bridgeJumps.push(e.data.time);
-      document.documentElement.dataset.wtTime = String(e.data.time);
-      window.postMessage({ type: 'watch-together-seek-result', ok: true }, '*');
+      const t = e.data?.type;
+      if (t === 'watch-together-bridge-control') {
+        bridgeLog.push(e.data.action);
+        st.paused = e.data.action === 'pause';
+        movie.dispatchEvent(new Event(e.data.action));
+      }
+      if (t === 'watch-together-bridge-seek') {
+        bridgeLog.push('seek');
+        // lagOnce: the first jump lands behind, as if the room played on while it loaded.
+        document.documentElement.dataset.wtTime = String(
+          e.data.time - st.lagOnce,
+        );
+        st.lagOnce = 0;
+        movie.dispatchEvent(new Event('seeked'));
+        if (st.resumeAfterSeek) {
+          st.paused = false;
+          movie.dispatchEvent(new Event('play'));
+          // disney-bridge.js pauses again within 50ms when the room is paused.
+          if (e.data.paused)
+            setTimeout(() => {
+              st.paused = true;
+              movie.dispatchEvent(new Event('pause'));
+            }, 50);
+        }
+      }
     });
   </script>
   <script src="../content.js"></script>
   <script>
-    const expect = (cond, why) => {
-      if (!cond) throw new Error(why);
-    };
-    const movie = document.querySelector('video');
-    const sent = [];
-    const syncs = () =>
-      sent
-        .filter((m) => m.payload?.event === 'sync')
-        .map((m) => m.payload.payload);
-    try {
-      listener({ join: 'ABCD-EFGH', name: 'Maja' }, {}, () => {});
-      ws.onclose = null;
-      ws.close();
-      ws = {
-        readyState: WebSocket.OPEN,
-        send: (m) => sent.push(JSON.parse(m)),
-        close() {},
-      };
-
+    const userPauses = () => {
+      st.paused = true;
       movie.dispatchEvent(new Event('pause'));
+    };
+    const userPlays = () => {
+      st.paused = false;
+      movie.dispatchEvent(new Event('play'));
+    };
+    let count, from;
+
+    then(0, () => {
+      joinRoom();
+      userPauses();
+    });
+    then(900, () => {
+      const s = syncs().at(-1);
       expect(
-        syncs().at(-1)?.time === 848,
-        "the movie's time is sent, not the video element's",
+        s?.paused === true && s.time === 848,
+        "the movie's time is sent, not the video's",
       );
 
       handle({
@@ -60,37 +82,86 @@
       });
       expect(syncs().at(-1)?.time === 848, "a newcomer gets the movie's time");
 
-      // A "seek failed" nobody asked for is a fake and must be ignored.
-      window.postMessage(
-        { type: 'watch-together-seek-result', ok: false },
-        '*',
+      // The room plays 1.5s ahead: normal delay, so play without a jump, through the player.
+      count = syncs().length;
+      from = bridgeLog.length;
+      fromRoom({ paused: false, time: 849.5 });
+    });
+    then(900, () => {
+      expect(
+        bridgeLog.slice(from).join() === 'play',
+        'play goes through the player, no jump',
       );
-      const step = (fn, ms) =>
-        setTimeout(() => {
-          try {
-            fn();
-          } catch (e) {
-            document.title = 'FAIL: ' + e.message;
-          }
-        }, ms);
-      step(() => {
-        expect(!problems.has('Player-seek'), 'a fake "seek failed" is ignored');
-        ignoreUntil = 0;
-        movie.pause = () => {};
-        apply({ action: 'pause', time: 900 });
-        step(() => {
-          expect(bridgeJumps.at(-1) === 900, 'a jump goes through the bridge');
-          step(() => {
-            expect(
-              !problems.has('Player-seek'),
-              'a jump that landed is not reported',
-            );
-            document.title = 'PASS';
-          }, 1700);
-        }, 50);
-      }, 50);
-    } catch (e) {
-      document.title = 'FAIL: ' + e.message;
-    }
+      expect(target === null, 'the lock lifts once playing');
+      expect(
+        syncs().length === count,
+        "following the room doesn't send anything back",
+      );
+
+      // The room pauses far away: pause first, then jump, and stay quiet meanwhile.
+      from = bridgeLog.length;
+      fromRoom({ paused: true, time: 900 });
+    });
+    then(900, () => {
+      expect(
+        bridgeLog.slice(from).join() === 'pause,seek',
+        'a pause goes before its jump',
+      );
+      expect(target === null, 'the lock lifts once there');
+      expect(
+        syncs().length === count,
+        "the player's own events on the way are not sent back",
+      );
+
+      // Now unlocked, the user's own play is sent.
+      userPlays();
+    });
+    then(900, () => {
+      expect(
+        syncs().at(-1)?.paused === false,
+        "the user's play after following is sent",
+      );
+
+      // Your log: Disney+ goes back to playing after a jump. With the bridge pausing again
+      // right away, a pause still lines up within half a second.
+      st.resumeAfterSeek = true;
+      count = syncs().length;
+      fromRoom({ paused: true, time: 1000 });
+    });
+    then(1500, () => {
+      const at = Number(document.documentElement.dataset.wtTime);
+      expect(
+        movie.paused && target === null,
+        'it ends up paused, and the lock lifts',
+      );
+      expect(
+        Math.abs(at - 1000) <= 0.5,
+        `a pause lines up within 0.5s (at ${at.toFixed(2)})`,
+      );
+      expect(syncs().length === count, 'nothing is sent while getting there');
+
+      // Your log: a catch-up jump that lands 3s behind is jumped again.
+      st.resumeAfterSeek = false;
+      st.lagOnce = 4;
+      from = bridgeLog.length;
+      fromRoom({ paused: false, time: 1500, to: myId });
+    });
+    then(4500, () => {
+      const seeks = bridgeLog.slice(from).filter((x) => x === 'seek').length;
+      expect(seeks === 2, 'a jump that landed behind is jumped again');
+      expect(target === null, 'the lock lifts once caught up');
+      expect(syncs().length === count, 'nothing is sent while catching up');
+
+      // Before Disney+'s player publishes the movie time, nothing is sent.
+      delete document.documentElement.dataset.wtTime;
+      userPlays();
+    });
+    then(900, () => {
+      expect(
+        syncs().length === count,
+        'no time is sent before the player is ready',
+      );
+    });
+    run();
   </script>
 </body>

@@ -399,6 +399,10 @@ input:focus {
 .copy-btn[data-copied] {
   color: var(--accent);
 }
+.copy-btn:not([data-copied]) #copied-icon,
+.copy-btn[data-copied] #copy-icon {
+  display: none;
+}
 
 .people {
   margin: 0;

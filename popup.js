@@ -169,14 +169,10 @@ $('copy').addEventListener('click', async () => {
   await navigator.clipboard.writeText(current.room);
   const btn = $('copy');
   btn.dataset.copied = '';
-  $('copy-icon').toggleAttribute('hidden', true);
-  $('copied-icon').toggleAttribute('hidden', false);
   $('copy-text').textContent = 'Copied';
   announce('Room code copied');
   setTimeout(() => {
     delete btn.dataset.copied;
-    $('copy-icon').toggleAttribute('hidden', false);
-    $('copied-icon').toggleAttribute('hidden', true);
     $('copy-text').textContent = 'Copy';
   }, 1800);
 });

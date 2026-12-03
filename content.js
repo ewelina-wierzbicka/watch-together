@@ -12,13 +12,15 @@ const isDisney =
 // the movie's real time here; the <video> element's own time would be meaningless to others.
 const bridgeTime = () =>
   isDisney ? document.documentElement.dataset.wtTime : undefined;
-const position = (v) =>
-  bridgeTime() !== undefined ? Number(bridgeTime()) : v.currentTime;
+const onBridge = () => bridgeTime() !== undefined;
+function position(v) {
+  const t = bridgeTime();
+  return !isDisney ? v.currentTime : t === undefined ? NaN : Number(t);
+}
 let ws,
   room,
   heartbeat,
   ref = 0;
-let ignoreUntil = 0;
 let myName = 'Guest';
 const myId = crypto.randomUUID();
 let online = {};
@@ -27,29 +29,15 @@ let state = 'connecting'; // connecting | online | offline | full
 let retry = RETRY_MIN;
 let retryTimer;
 let lastChat = 0;
-let seekTimer;
-let hookTimer;
-let seekCount = 0;
-let seekAnswerUntil = 0;
 let view = 'open'; // open | min | closed
 let unread = 0;
 let problems = new Set();
-
-// Some players (Disney+) keep their <video> inside a shadow root, where a plain
-// document query can't see it. Search open shadow roots too.
-function allVideos(root = document, found = []) {
-  found.push(...root.querySelectorAll('video'));
-  for (const el of root.querySelectorAll('*')) {
-    if (el.shadowRoot) allVideos(el.shadowRoot, found);
-  }
-  return found;
-}
 
 // The movie is the largest video on the page; hover previews and trailers are smaller.
 function video() {
   let best = null;
   let bestArea = -1;
-  for (const v of allVideos()) {
+  for (const v of document.querySelectorAll('video')) {
     const area = v.clientWidth * v.clientHeight;
     if (area > bestArea) {
       best = v;
@@ -95,10 +83,9 @@ function connect(newRoom) {
   problems = new Set();
   unread = 0;
   view = 'open';
-  clearInterval(hookTimer);
+  clearTimeout(sendTimer);
+  unlock();
   if (room) {
-    hookVideos();
-    hookTimer = setInterval(hookVideos, 2000);
     open();
   }
   render();
@@ -203,7 +190,7 @@ function handle(msg) {
     // Joins before leaves, as Phoenix does: an update's new connection lands before its old one goes.
     const arrived = addConnections(msg.payload.joins ?? {});
     const departed = removeConnections(msg.payload.leaves ?? {});
-    for (const { key, name } of arrived) addNotice(`${name} joined the room`);
+    for (const { name } of arrived) addNotice(`${name} joined the room`);
     if (arrived.length && isCatchUpResponder(arrived)) {
       for (const { key } of arrived) sendStateTo(key);
     }
@@ -229,21 +216,13 @@ function isCatchUpResponder(arrived) {
   return members.sort()[0] === myId;
 }
 
-// Nothing else brings a newcomer to the room's moment: sync only travels on play, pause and
-// seek. At most 10 catch-ups a minute, so a join/leave loop stays cheap even for the responder.
 let catchUps = [];
 function sendStateTo(key) {
   const now = Date.now();
   catchUps = catchUps.filter((t) => now - t < 60000);
   if (catchUps.length >= 10) return;
   const v = video();
-  if (!v) return;
-  catchUps.push(now);
-  broadcast('sync', {
-    action: v.paused ? 'pause' : 'play',
-    time: position(v),
-    to: key,
-  });
+  if (v && sendState(v, key)) catchUps.push(now);
 }
 
 function seekBroken() {
@@ -255,35 +234,74 @@ function seekBroken() {
 }
 
 function seek(v, time) {
-  const id = ++seekCount;
-  const startedAt = Date.now();
-  // Any script on the page can post a fake "seek failed": only listen right after asking.
-  if (isNetflix || bridgeTime() !== undefined)
-    seekAnswerUntil = Date.now() + 5000;
   if (isNetflix) {
-    // Netflix crashes (M7375) when currentTime is set directly; use its player API.
     window.postMessage({ type: 'watch-together-seek', time }, '*');
-  } else if (bridgeTime() !== undefined) {
-    window.postMessage({ type: 'watch-together-bridge-seek', time }, '*');
+  } else if (onBridge()) {
+    window.postMessage(
+      { type: 'watch-together-bridge-seek', time, paused: target?.paused },
+      '*',
+    );
   } else {
     try {
       v.currentTime = time;
     } catch {
       seekBroken();
-      return;
     }
   }
-  // Some players quietly put the time back. Check it stuck, allowing for playback since.
-  setTimeout(() => {
-    if (id !== seekCount) return;
-    const elapsed = v.paused ? 0 : (Date.now() - startedAt) / 1000;
-    if (Math.abs(position(v) - (time + elapsed)) > 3) seekBroken();
-  }, 1500);
 }
 
-function apply({ action, time }) {
+// ---------- Sync ----------
+
+const SETTLE_LIMIT = 8000;
+let target = null; // { paused, time, at, since, stateAt, placeAt } while locked
+let settleTimer;
+let sendTimer;
+
+function sendState(v, to) {
+  const time = position(v);
+  if (!Number.isFinite(time)) return false;
+  broadcast('sync', { paused: v.paused, time, ...(to && { to }) });
+  return true;
+}
+
+const targetNow = () =>
+  target.time + (target.paused ? 0 : (Date.now() - target.at) / 1000);
+
+const slowSite = () => isNetflix || onBridge();
+const slack = (paused) => (paused ? 0.5 : slowSite() ? 2 : 1);
+
+function unlock() {
+  target = null;
+  clearInterval(settleTimer);
+}
+
+function setPlaying(v, playing) {
+  if (onBridge()) {
+    window.postMessage(
+      {
+        type: 'watch-together-bridge-control',
+        action: playing ? 'play' : 'pause',
+      },
+      '*',
+    );
+    return;
+  }
+  if (!playing) {
+    v.pause();
+    return;
+  }
+  v.play()?.catch?.(() =>
+    reportProblem(
+      'autoplay',
+      'Chrome blocked the video from starting. Click the video once, and it will follow the room from then on.',
+    ),
+  );
+}
+
+function apply(msg) {
+  if (typeof msg.paused !== 'boolean') return;
+  if (!Number.isFinite(msg.time) || msg.time < 0) return;
   const v = video();
-  if (!['play', 'pause', 'seeked'].includes(action)) return;
   if (!v) {
     reportProblem(
       'no-video',
@@ -291,44 +309,70 @@ function apply({ action, time }) {
     );
     return;
   }
-  if (!Number.isFinite(time) || time < 0) return;
-  ignoreUntil = Date.now() + 1000;
-  // A failed jump must not cancel the play or pause that came with it.
-  if (Math.abs(position(v) - time) > 1) seek(v, time);
-  if (action === 'play') {
-    v.play()?.catch?.(() =>
-      reportProblem(
-        'autoplay',
-        'Chrome blocked the video from starting. Click the video once, and it will follow the room from then on.',
-      ),
-    );
-  }
-  if (action === 'pause') v.pause();
+  const here = position(v);
+  const jump =
+    Number.isFinite(here) && Math.abs(here - msg.time) > slack(msg.paused);
+  clearTimeout(sendTimer);
+  const now = Date.now();
+  target = {
+    paused: msg.paused,
+    time: msg.time,
+    at: now,
+    since: 0,
+    stateAt: now,
+    placeAt: now,
+  };
+  if (msg.paused) setPlaying(v, false);
+  if (jump) seek(v, targetNow());
+  if (!msg.paused) setPlaying(v, true);
+  clearInterval(settleTimer);
+  settleTimer = setInterval(() => checkArrival(v), 250);
+  checkArrival(v);
 }
 
-// Media events don't bubble and don't leave a shadow root, so a listener on the document
-// misses players like Disney+'s. Listen on each video directly instead, and look for new
-// ones every 2s while in a room, since players swap their video between episodes.
+function checkArrival(v) {
+  if (!target) return;
+  const now = Date.now();
+  const here = position(v);
+  const off = Number.isFinite(here) ? here - targetNow() : 0;
+  const stateOk = v.paused === target.paused;
+  const placeOk = !v.seeking && Math.abs(off) <= slack(target.paused);
+  if (stateOk && placeOk) {
+    target.since ||= now;
+    if (now - target.since >= 500) unlock();
+    return;
+  }
+  target.since = 0;
+  if (now - target.at > SETTLE_LIMIT) {
+    if (!placeOk) seekBroken();
+    unlock();
+    return;
+  }
+  if (!stateOk && now - target.stateAt > 700) {
+    target.stateAt = now;
+    setPlaying(v, !target.paused);
+  }
+  if (!placeOk && !v.seeking && now - target.placeAt > 2500) {
+    target.placeAt = now;
+    seek(v, targetNow());
+  }
+}
+
 function onMedia(e) {
-  const action = e.type;
-  // Only the movie counts: a hover preview starting must not play everyone's video.
-  if (Date.now() < ignoreUntil || e.target !== video()) return;
-  const send = () => broadcast('sync', { action, time: position(e.target) });
-  // Scrubbing fires seeked many times a second; only the final position is sent.
-  clearTimeout(seekTimer);
-  if (action === 'seeked') seekTimer = setTimeout(send, 300);
-  else send();
+  const v = e.target;
+  if (!room || v.tagName !== 'VIDEO' || v !== video()) return;
+  if (target) {
+    checkArrival(v);
+    return;
+  }
+  clearTimeout(sendTimer);
+  sendTimer = setTimeout(() => {
+    if (!target) sendState(v);
+  }, 300);
 }
 
-const hooked = new WeakSet();
-function hookVideos() {
-  for (const v of allVideos()) {
-    if (hooked.has(v)) continue;
-    hooked.add(v);
-    for (const type of ['play', 'pause', 'seeked'])
-      v.addEventListener(type, onMedia);
-  }
-}
+for (const type of ['play', 'pause', 'seeked'])
+  document.addEventListener(type, onMedia, true);
 
 // ---------- Chat window ----------
 
@@ -368,6 +412,7 @@ shadow.innerHTML = `
       ${ICONS.mark}
       <div class="titles">
         <h2 class="title" id="mfwt-title">Room chat</h2>
+        <span class="label sep" aria-hidden="true">·</span>
         <span class="label sub" data-sub></span>
       </div>
       <span class="new mono" data-new hidden></span>
@@ -382,7 +427,7 @@ shadow.innerHTML = `
       </form>
     </div>
   </section>
-  <button type="button" class="fab" data-fab aria-label="Open room chat" hidden>${ICONS.bubble}<span class="dot" data-dot hidden></span></button>
+  <button type="button" class="fab" data-fab aria-label="Open room chat" hidden>${ICONS.bubble}<span class="dot"></span></button>
   <div class="sr" data-status role="status"></div>
 </div>`;
 
@@ -391,6 +436,7 @@ const ui = {
   wrap: q('.wrap'),
   window: q('.window'),
   sub: q('[data-sub]'),
+  sep: q('.sep'),
   newPill: q('[data-new]'),
   min: q('[data-min]'),
   close: q('[data-close]'),
@@ -400,14 +446,13 @@ const ui = {
   input: q('[data-input]'),
   send: q('[data-send]'),
   fab: q('[data-fab]'),
-  dot: q('[data-dot]'),
   status: q('[data-status]'),
 };
 
 const STATUS = {
   connecting: 'Connecting…',
-  offline: 'Offline · retrying',
-  full: `Room full · ${MAX_ROOM} max`,
+  offline: 'Reconnecting…',
+  full: 'Room full',
 };
 let lastStatus = '';
 
@@ -416,27 +461,24 @@ function render() {
   ui.wrap.hidden = !room;
   const count = Object.keys(online).length;
   const status = STATUS[state];
-  ui.sub.textContent = status ?? `${count} in room`;
+  ui.sub.textContent = status ?? `${count} watching`;
+  const crowded = view === 'min' && unread > 0 && !status;
+  ui.sub.hidden = ui.sep.hidden = crowded;
 
-  // Announce connection changes once, not on every render.
   if ((status ?? 'Connected') !== lastStatus) {
     lastStatus = status ?? 'Connected';
     ui.status.textContent = room ? `Room chat: ${lastStatus}` : '';
   }
 
-  const online_ = state === 'online';
-  ui.input.disabled = !online_;
-  ui.send.disabled = !online_;
-  ui.input.placeholder = online_
-    ? 'Message the room'
-    : (status ?? 'Message the room');
+  ui.input.disabled = state !== 'online';
+  ui.send.disabled = state !== 'online';
+  ui.input.placeholder = status ?? 'Message the room';
 
   ui.window.hidden = view === 'closed';
   ui.fab.hidden = !(view === 'closed' && unread);
   ui.body.hidden = view !== 'open';
   ui.newPill.hidden = !(view === 'min' && unread);
   ui.newPill.textContent = `${unread} new`;
-  ui.dot.hidden = false;
   ui.fab.setAttribute(
     'aria-label',
     unread ? `Open room chat, ${unread} new` : 'Open room chat',
@@ -505,14 +547,6 @@ function reportProblem(key, text, { broken = false } = {}) {
   if (view !== 'open') unread++;
   render();
 }
-
-window.addEventListener('message', (e) => {
-  if (e.source !== window || e.data?.type !== 'watch-together-seek-result')
-    return;
-  if (Date.now() > seekAnswerUntil) return;
-  seekAnswerUntil = 0;
-  if (!e.data.ok) seekBroken();
-});
 
 function addNotice(text) {
   const el = document.createElement('div');

@@ -12,18 +12,35 @@ setInterval(() => {
 }, 250);
 
 window.addEventListener('message', (e) => {
-  if (e.source !== window || e.data?.type !== 'watch-together-bridge-seek')
+  if (e.source !== window) return;
+  const { type, time, paused, action } = e.data ?? {};
+  if (
+    type !== 'watch-together-bridge-seek' &&
+    type !== 'watch-together-bridge-control'
+  )
     return;
-  if (!Number.isFinite(e.data.time) || e.data.time < 0) return;
-  let ok = false;
+  const mp = player();
+  if (!mp) return;
   try {
-    const mp = player();
-    if (mp) {
-      mp.seek(e.data.time * 1000);
-      ok = true;
+    if (type === 'watch-together-bridge-control') {
+      if (action === 'play') mp.play();
+      if (action === 'pause') mp.pause();
+      return;
+    }
+    if (!Number.isFinite(time) || time < 0) return;
+    mp.seek(time * 1000);
+    if (paused) {
+      const until = Date.now() + 2000;
+      const repause = setInterval(() => {
+        const now = player();
+        if (now?.playbackStatus?.currentState === 'PLAYING') {
+          now.pause();
+          clearInterval(repause);
+        } else if (Date.now() > until) clearInterval(repause);
+      }, 50);
     }
   } catch {
-    ok = false;
+    // the content script reports the jump not landing, and the chat shows
+    // sync drifting.
   }
-  window.postMessage({ type: 'watch-together-seek-result', ok }, '*');
 });

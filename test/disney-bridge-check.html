@@ -1,0 +1,77 @@
+<!doctype html>
+<!-- disney-bridge.js against a fake Disney+ player: it publishes the movie clock, play and pause
+     go through the player, and after a jump to a paused moment it pauses again when Disney+
+     resumes on its own.
+     Title becomes PASS or FAIL: <reason>. -->
+<body>
+  <script src="harness.js"></script>
+  <disney-web-player></disney-web-player>
+  <script>
+    const state = { ms: 848000, status: 'PAUSED', pauses: 0 };
+    document.querySelector('disney-web-player').mediaPlayer = {
+      timeline: {
+        get info() {
+          return { playheadPositionMs: state.ms };
+        },
+      },
+      playbackStatus: {
+        get currentState() {
+          return state.status;
+        },
+      },
+      play: () => (state.status = 'PLAYING'),
+      pause: () => {
+        state.pauses++;
+        state.status = 'PAUSED';
+      },
+      // Like Disney+: a jump finishes a moment later, playing.
+      seek: (ms) => {
+        state.ms = ms;
+        setTimeout(() => (state.status = 'PLAYING'), 100);
+      },
+    };
+  </script>
+  <script src="../disney-bridge.js"></script>
+  <script>
+    const d = document.documentElement.dataset;
+    then(400, () => {
+      expect(d.wtTime === '848', 'the movie clock is published');
+      window.postMessage(
+        { type: 'watch-together-bridge-seek', time: 900, paused: true },
+        '*',
+      );
+    });
+    then(400, () => {
+      expect(state.ms === 900000, 'the jump goes to Disney+ in milliseconds');
+      expect(
+        state.status === 'PAUSED' && state.pauses === 1,
+        'a paused jump is paused again',
+      );
+      window.postMessage(
+        { type: 'watch-together-bridge-seek', time: 950, paused: false },
+        '*',
+      );
+    });
+    then(400, () => {
+      expect(
+        state.status === 'PLAYING' && state.pauses === 1,
+        'a playing jump keeps playing',
+      );
+      window.postMessage(
+        { type: 'watch-together-bridge-control', action: 'pause' },
+        '*',
+      );
+    });
+    then(100, () => {
+      expect(state.status === 'PAUSED', 'pause goes to Disney+');
+      window.postMessage(
+        { type: 'watch-together-bridge-control', action: 'play' },
+        '*',
+      );
+    });
+    then(100, () => {
+      expect(state.status === 'PLAYING', 'play goes to Disney+');
+    });
+    run();
+  </script>
+</body>
