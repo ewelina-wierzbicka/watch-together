@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "MidnightFrame: Watch Together",
   "version": "0.1.0",
-  "description": "Sync play, pause and seek across friends on streaming sites.",
+  "description": "Watch Netflix, Disney+, Prime Video, HBO Max and YouTube in sync with friends. Play, pause and chat together, wherever you are.",
   "permissions": ["storage"],
   "icons": {
     "16": "icons/icon-16.png",
